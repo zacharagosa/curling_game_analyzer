@@ -143,8 +143,8 @@ function Practice({ g, s, e, offline }) {
           <p>{miss}</p>
         </div>
       </div>
-      {board?.summary ? (
-        <small>Before the throw · {board.summary}</small>
+      {decision?.boardSummary || board?.summary ? (
+        <small>Before the throw · {decision?.boardSummary || board.summary}</small>
       ) : (
         <small>No confirmed house layout. Check the target and available paths on replay.</small>
       )}

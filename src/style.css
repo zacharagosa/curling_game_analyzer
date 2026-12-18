@@ -1801,3 +1801,42 @@ button.point:focus-visible {
     font-size: 11px;
   }
 }
+
+.decision-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.decision-filters select {
+  flex: auto;
+  padding: 7px;
+  font-size: 12px;
+}
+.highlights button {
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  font-size: 12px;
+}
+.highlights button > svg {
+  flex-shrink: 0;
+  color: var(--blue);
+}
+.highlights button small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+.highlights .verdict {
+  margin-left: auto;
+  flex: none;
+  white-space: nowrap;
+}
+.sidebar .end-comparison {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0;
+}
+.strategy-cards .metric-note {
+  line-height: 1.4;
+}

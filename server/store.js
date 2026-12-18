@@ -101,7 +101,7 @@ export function createGame(config, owner) {
   if (db.prepare('SELECT 1 FROM games WHERE id=?').get(id)) id += '-' + Date.now()
   const created = new Date().toISOString(),
     title = config.title || 'Sheet ' + config.sheet + ' · ' + config.video
-  const g = { id, config, created, title, ends: [], scout: null }
+  const g = { id, config, created, title, ends: [], scout: null, analysisVersion: 2 }
   db.prepare('INSERT INTO games(id,owner,title,created) VALUES(?,?,?,?)').run(id, owner, title, created)
   publish(g)
   return g

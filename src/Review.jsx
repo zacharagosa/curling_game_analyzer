@@ -1,3 +1,4 @@
+import { Decisions, EndComparison } from './Decisions'
 import { Coaching } from './Coaching'
 import React, { useState, useEffect, useRef } from 'react'
 import { Info, Check, TriangleAlert, Sparkles, PlayCircle } from 'lucide-react'
@@ -257,6 +258,10 @@ function Card({ card: c, review: r }) {
       </table>
       <details>
         <summary>Team metrics & call mix</summary>
+        <p className="metric-note">
+          Hammer counts scores of 2+. Force counts singles and steals. Both exclude blanks. Strict force
+          counts singles only.
+        </p>
         {Object.entries(c.efficiency).map(([k, n]) => (
           <p key={k}>
             {k} efficiency · {wp(n)}
@@ -270,38 +275,73 @@ function Card({ card: c, review: r }) {
         <p>
           Guards with / without hammer · {c.guards.join(' / ')}
           <br />
-          Hammer held / scored · {c.held} / {c.scored}
+          {c.unknown ? (
+            <>
+              Hammer retained / flipped · {c.retained} / {c.flips}
+            </>
+          ) : (
+            <>
+              Hammer held / scored · {c.held} / {c.scored}
+            </>
+          )}
         </p>
-        {[c.scoreMix, c.phaseMix].map((m, i) => (
-          <table key={i}>
-            <thead>
-              <tr>
-                <th>{i ? 'Phase' : 'Score'}</th>
-                <th>Hit</th>
-                <th>Draw</th>
-                <th>Guard</th>
-                <th>Other</th>
+        <p>
+          Center / corner with hammer · {c.guardMix[0].join(' / ')}
+          <br />
+          Without hammer · {c.guardMix[1].join(' / ')}
+          <br />
+          Peels · {c.peels}
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Position</th>
+              <th>Draw</th>
+              <th>Hit</th>
+            </tr>
+          </thead>
+          <tbody>
+            {c.positions.map((x) => (
+              <tr key={x.role}>
+                <td>{x.role}</td>
+                <td>{pct(x.draw)}</td>
+                <td>{pct(x.hit)}</td>
               </tr>
-            </thead>
-            <tbody>
-              {Object.entries(m).map(([k, o]) => (
-                <tr key={k}>
-                  <td>{k}</td>
-                  {Object.entries(o).map(([key, v]) => (
-                    <td key={key}>{v}</td>
+            ))}
+          </tbody>
+        </table>
+        {[c.scoreMix, c.phaseMix, c.pressureMix].map(
+          (m, i) =>
+            Object.keys(m).length > 0 && (
+              <table key={i}>
+                <thead>
+                  <tr>
+                    <th>{['Score', 'Phase', 'Pressure'][i]}</th>
+                    <th>Hit</th>
+                    <th>Draw</th>
+                    <th>Guard</th>
+                    <th>Other</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(m).map(([k, o]) => (
+                    <tr key={k}>
+                      <td>{k}</td>
+                      {Object.entries(o).map(([key, v]) => (
+                        <td key={key}>{v}</td>
+                      ))}
+                    </tr>
                   ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ))}
+                </tbody>
+              </table>
+            ),
+        )}
       </details>
     </div>
   )
 }
 function Strategy({ g, s, select, offline, locked, generate, job, jump }) {
-  const [risky, set] = useState(false),
-    r = g.strategy
+  const r = g.strategy
   return (
     <>
       {g.filmReview && (
@@ -378,6 +418,13 @@ function Strategy({ g, s, select, offline, locked, generate, job, jump }) {
           )}
           <details className="report-detail">
             <summary>Team grades &amp; call breakdown</summary>
+            <div className="block">
+              <small>
+                Each decision earns 100, 70, 30 or 0 points from Good to Poor. Certainty and{' '}
+                {r.unknown ? 'shot phase' : 'leverage'} determine its weight. The matrix excludes
+                low-certainty and ungraded shots. High pressure starts at 1.5× the opening score swing.
+              </small>
+            </div>
             <div className="strategy-cards">
               {r.cards.map((c) => (
                 <Card key={c.team} card={c} review={r[c.team]} />
@@ -405,12 +452,8 @@ function Strategy({ g, s, select, offline, locked, generate, job, jump }) {
                         </p>
                       ))}
                     {e.outcomes && (
-                      <div className="grid2">
-                        {Object.entries(e.outcomes).map(([k, v]) => (
-                          <span key={k} className={+k === e.points ? 'selected' : ''}>
-                            {result(+k)} · {wp(v)}
-                          </span>
-                        ))}
+                      <div className="end-comparison">
+                        <EndComparison end={e} />
                       </div>
                     )}
                   </details>
@@ -418,38 +461,7 @@ function Strategy({ g, s, select, offline, locked, generate, job, jump }) {
               })}
             </div>
           </details>
-          <div className="spread block">
-            <h3>Decisions</h3>
-            <label>
-              <input type="checkbox" checked={risky} onChange={() => set(!risky)} />
-              Questionable / Poor
-            </label>
-          </div>
-          {g.ends
-            .flatMap((e) => e.shots)
-            .map((s) => {
-              const d = r.decisions[s.seq]
-              if (!d || (risky && !['Questionable', 'Poor'].includes(d.rating))) return null
-              return (
-                <article key={s.seq} className="block">
-                  <button className="link" onClick={() => select(s)}>
-                    <PlayCircle />E{s.end} · R{s.rock} · {s.player} · {d.rating}
-                  </button>
-                  <small>
-                    {score(s.entering)} · {s.called} → {s.actual} · {pct(s.grade)} · Leverage{' '}
-                    {wp(s.leverage)} · WPA {delta(s.own)}
-                  </small>
-                  <p>
-                    {d.caller} · {d.certainty} certainty {d.verified ? ' · Board verified' : ''}
-                    {d.form != null && ' · Prior form ' + wp(d.form)}
-                  </p>
-                  {d.objective && <strong>{d.objective}</strong>}
-                  <p>{d.reason}</p>
-                  {d.miss && <p>Miss plan · {d.miss}</p>}
-                  {d.alternative && <p>Alternative · {d.alternative}</p>}
-                </article>
-              )
-            })}
+          <Decisions g={g} select={select} current={s} />
         </>
       )}
     </>

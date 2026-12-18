@@ -426,6 +426,8 @@ export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot 
           s.hammer && 'Hammer',
           s.color && 'Stream label: ' + s.color,
           s.stick && 'Verify rock',
+          s.identityWarning && 'Check stick vs slide',
+          s.colorConflict && 'Check stone color',
           s.check && 'Check ID',
           s.disagreement && 'Model disagreement',
           s.edited && 'Edited',
@@ -458,6 +460,9 @@ export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot 
           <House title="House before" board={s.before} />
           <House title="House after" board={s.after} />
         </div>
+      )}
+      {!!s.timingWarnings?.length && !s.timingEdited && (
+        <small className="warning">{s.timingWarnings.join(' ')}</small>
       )}
       <h4 title="0 Missed · 25 Mostly missed · 50 Partial · 75 Mostly made · 100 Made">
         Execution rating <Info />
@@ -606,7 +611,12 @@ export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot 
           </small>
         ))}
         <p>
-          Leverage {wp(s.leverage)} · Shooter WPA {delta(s.own)}
+          {s.leverageIndex != null && (
+            <>
+              Leverage {s.leverageIndex.toFixed(2)}× · Spread {wp(s.leverage)} ·{' '}
+            </>
+          )}
+          Shooter WPA {delta(s.own)}
         </p>
         <p>Delivery / House overhead / Broom · {cameras(s.direction).slice(1).join(' / ')}</p>
         <p>J / K step · Space play · ← / → skip 5s · B / D / H cue · 1–4 zoom · Esc reset</p>

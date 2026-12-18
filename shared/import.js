@@ -155,7 +155,7 @@ export function importedReview(g) {
       decisions[s.seq] = {
         ...s.importedCall,
         seq: s.seq,
-        caller: s.role === 'Skip' ? 'Vice' : 'Skip',
+        caller: s.role === 'Skip' ? 'Skip / Vice' : 'Skip',
         certainty: s.confidence,
       }
   if (!Object.keys(decisions).length) return null

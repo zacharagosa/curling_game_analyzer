@@ -90,14 +90,14 @@ test('strategy scores process separately, uses prior form only and counts hammer
   const [r, y] = metrics(g, decisions)
   assert.equal(r.dqi, 100)
   assert.equal(y.dqi, 100)
-  assert.equal(r.efficiency.Hammer, 1 / 3)
+  assert.equal(r.efficiency.Hammer, 1 / 2)
   assert.equal(y.efficiency.Steal, 1 / 3)
   assert.equal(r.held, 2)
   assert.equal(
     r.matrix.reduce((a, b) => a + b),
     32,
   )
-  assert.equal(r.phaseMix.Late.Draw, 8)
+  assert.equal(r.phaseMix.Late.Draw, 12)
 })
 test('CSV contains escaped local edits without mutating original', () => {
   const g = fixture(),

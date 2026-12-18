@@ -1,3 +1,4 @@
+import { metrics, needsPhase } from '../shared/strategy'
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -73,6 +74,10 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
   const g = useMemo(() => {
     const copy = editedGame(game, offline ? {} : edits)
     if (copy.strategy?.imported) copy.strategy = importedReview(copy)
+    else if (copy.strategy) {
+      copy.strategy.cards = metrics(copy, copy.strategy.decisions)
+      copy.strategy.unknown = needsPhase(copy)
+    }
     return copy
   }, [game, edits, offline])
   const shots = g.ends.flatMap((e) => e.shots),

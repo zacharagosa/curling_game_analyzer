@@ -106,6 +106,7 @@ function fake() {
   return async (name, schema, prompt, clip, exclude) => {
     const value = {
       scout: {
+        state: 'active_play',
         ends: [
           {
             start: 0,
@@ -127,6 +128,10 @@ function fake() {
         before: null,
         after: null,
         shooter: 'test',
+        deliveredTeam: 'Yellow',
+        upright: true,
+        contact: 'none',
+        resting: 'in_house',
         clipped: false,
         confidence: 'Med',
         back: 3.5,
@@ -149,7 +154,10 @@ function fake() {
       takeaway: { Red: 'test', Yellow: 'test', chronology: 'test' },
       review: { overview: 'test', theme: 'test', caveat: 'test', Red: card, Yellow: card },
     }[name]
-    if (name === 'execution') assert.ok(!prompt.includes('Draw'))
+    if (name === 'execution') {
+      assert.ok(!/Draw|Throwing team|entering|rock 1|Yellow/.test(prompt))
+      assert.match(prompt, /BR target/)
+    }
     if (name === 'decision') assert.ok(!prompt.includes('actual'))
     if (name === 'tie') assert.equal(exclude.length, 2)
     return { data: schema.parse(value), model: name }
@@ -175,7 +183,7 @@ test('job lock, cancellation, recovery, standard audit, no scoreboard and separa
   await start(game, 'strategy', {}, fake)
   assert.equal(store.load(g.id).job.status, 'completed', store.load(g.id).job.message)
   assert.equal(store.load(g.id).game.strategy.unknown, true)
-  assert.equal(store.load(g.id).game.strategy.cards[1].dqi, 75)
+  assert.equal(store.load(g.id).game.strategy.cards[1].dqi, 70)
 })
 
 const { time } = await import('../shared/curling.js')
@@ -332,4 +340,56 @@ test('Quick grades a partial clip with a visible broom and leaves identity unkno
   assert.equal(s.role, null)
   assert.equal(s.grade, 75)
   assert.equal(s.confidence, 'Low')
+})
+
+test('Gemini rotates after capacity errors, retries once, honors the cap and caches success', async (t) => {
+  const { z } = await import('zod')
+  const { videoClient } = await import('../server/gemini.js')
+  const g = store.createGame(quickConfig, email)
+  const stats = { calls: 0, hits: 0, tokens: 0, limit: 3 }
+  const controller = new AbortController()
+  const attempts = []
+  const watch = videoClient(g, controller.signal, () => {}, stats)
+  const clip = { start: g.config.start, end: g.config.start + 15, fps: 0.5 }
+  const args = ['trial', z.object({ seen: z.boolean() }), 'Observe', clip, 8192]
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    attempts.push(url)
+    if (attempts.length !== 3)
+      return new Response('Temporarily busy', { status: 503, headers: { 'Retry-After': '1' } })
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"seen":true}' }] } }] })
+  })
+  await watch(...args)
+  assert.notEqual(attempts[0], attempts[1])
+  assert.equal(attempts[0], attempts[2])
+  await watch(...args)
+  assert.equal(stats.hits, 1)
+  assert.equal(stats.calls, 3)
+  await assert.rejects(watch('different', ...args.slice(1)), /Request limit reached/)
+  assert.equal(attempts.length, 3)
+})
+
+test('a Standard job publishes observations before grading and resumes completed ends without rereading video', async () => {
+  const g = store.createGame(config, email)
+  const model = fake()
+  let graded = false
+  await start(g, 'analysis', {}, () => async (name, ...args) => {
+    if (name === 'grade') {
+      const { game } = store.load(g.id)
+      assert.equal(game.ends[0].shots.length, 1)
+      assert.equal(game.ends[0].shots[0].status, 'observed')
+      assert.equal(game.ends[0].shots[0].final, false)
+      graded = true
+    }
+    if (name === 'audit') throw Error('test audit interruption')
+    return model(name, ...args)
+  })
+  assert.equal(graded, true)
+  assert.equal(store.load(g.id).job.status, 'failed')
+  const calls = []
+  await start(store.load(g.id).game, 'analysis', {}, () => async (name, ...args) => {
+    calls.push(name)
+    return model(name, ...args)
+  })
+  assert.deepEqual(calls, ['audit', 'tie'])
+  assert.equal(store.load(g.id).job.status, 'completed')
 })

@@ -39,40 +39,85 @@ export function videoId(input) {
 }
 export function cluster(detections) {
   const list = []
-  for (const shot of [...detections].sort((a, b) => a.at - b.at)) {
+  const rank = (d) => Number(Number.isFinite(d.far)) * 1e6 + Number(!!d.color) * 1e4 + (d.edge || 0)
+  for (const d of [...detections].sort((a, b) => a.at - b.at)) {
     const last = list.at(-1)
-    if (last && shot.at - last.at < 15) {
-      if (!last.color && shot.color) Object.assign(last, shot)
-      last.stick ||= shot.stick
-    } else list.push({ ...shot })
+    if (!last || d.at - last.at >= 18) list.push({ ...d })
+    else {
+      const stick = last.stick || d.stick
+      const best = rank(d) > rank(last) ? d : last
+      list[list.length - 1] = { ...best, stick }
+    }
   }
   return list
 }
 export const slotTeam = (hammer, rock) => (rock % 2 ? other(hammer) : hammer)
-// Sequence alignment with penalties for missed, spurious and conflicting observations.
-export function align(detections, hammer, shift = 0) {
-  const list = cluster(detections),
-    memo = new Map()
-  function solve(i, k) {
-    if (i === list.length || k > 16) return { cost: (list.length - i) * 4, rows: [] }
-    const key = i + ':' + k
+export function stickHistory(ends) {
+  const history = {}
+  for (const e of ends) {
+    if (e.shots.length !== 16 || !e.hammer || e.shots.some((s) => s.check || s.provisional)) continue
+    for (const s of e.shots)
+      if (s.stick && s.team && s.role) {
+        const key = s.team + ' ' + s.role
+        history[key] = (history[key] || 0) + 1
+      }
+  }
+  return history
+}
+
+// Preserve every observation when there is room. Prefer a missing slot in a long gap.
+function assignment(list, hammer, history) {
+  const memo = new Map()
+  function solve(i, k, previous) {
+    if (i === list.length) return { cost: 0, rows: [] }
+    const key = [i, k, previous].join()
     if (memo.has(key)) return memo.get(key)
-    const d = list[i],
-      clash = d.color && hammer && d.color !== slotTeam(hammer, k)
-    const match = solve(i + 1, k + 1),
-      gap = solve(i, k + 1),
-      noise = solve(i + 1, k)
-    const best = [
-      { cost: match.cost + (clash ? 3 : 0), rows: [{ ...d, rock: k }, ...match.rows] },
-      { cost: gap.cost + 1.4, rows: gap.rows },
-      { cost: noise.cost + 4, rows: noise.rows },
-    ].sort((a, b) => a.cost - b.cost)[0]
+    const d = list[i]
+    const more = list.length - i > 17 - k
+    let best = { cost: Infinity }
+    if (more) {
+      const skip = solve(i + 1, k, previous)
+      best = { cost: skip.cost + (d.color ? 6 : 0) + (d.far != null ? 3 : 0), rows: skip.rows }
+    }
+    const last = Math.min(16, Math.max(k, 17 - list.length + i))
+    for (let rock = k; rock <= last; rock++) {
+      const team = slotTeam(hammer, rock)
+      let cost = team && d.color && team !== d.color ? 25 : 0
+      if (d.stick && team) {
+        if (history[team + ' ' + roles[Math.floor((rock - 1) / 4)]] >= 2) cost -= 2
+        else if (roles.some((role) => history[team + ' ' + role] >= 3)) cost += 3
+      }
+      if (rock > k) {
+        cost += rock - k
+        if (previous >= 0) {
+          const dt = (d.at - list[previous].at) / (rock - k + 1)
+          cost += dt < 26 ? 12 : dt < 38 ? 2 : dt < 52 ? 0.5 : 0
+          if ((rock - k) % 2 && d.color && d.color === list[previous].color) cost -= 0.5
+        } else cost += 1
+      }
+      const next = solve(i + 1, rock + 1, i)
+      if (next.cost + cost < best.cost)
+        best = { cost: next.cost + cost, rows: [{ ...d, rock }, ...next.rows] }
+    }
     memo.set(key, best)
     return best
   }
-  return solve(0, 1)
+  return solve(0, 1, -1)
+}
+export function align(detections, hammer, shift = 0, history = {}) {
+  const list = cluster(detections)
+  return assignment(list, hammer, history)
     .rows.map((s) => ({ ...s, rock: s.rock + shift }))
     .filter((s) => s.rock >= 1 && s.rock <= 16)
+}
+// A partial sequence cannot resolve whether the missing throw came first or last.
+export function inferHammer(detections) {
+  const list = cluster(detections)
+  if (list.length !== 16 || list.filter((d) => d.color).length < 6) return null
+  const choices = teams
+    .map((team) => ({ team, cost: assignment(list, team, {}).cost }))
+    .sort((a, b) => a.cost - b.cost)
+  return choices[0].cost <= 25 && choices[1].cost - choices[0].cost >= 100 ? choices[0].team : null
 }
 
 const standard = [0.01, 0.025, 0.07, 0.165, 0.05, 0.34, 0.27, 0.055, 0.015]
@@ -101,9 +146,9 @@ export function win(left, d, h) {
   const p =
     left === 1
       ? last[Math.max(0, Math.min(8, margin + 4))]
-      : margin >= 2
+      : margin >= 3
         ? clean
-        : margin <= -2
+        : margin <= -3
           ? aggressive
           : standard
   const wp = sum(p.map((v, i) => v * after(left, d, h, (i - 4) * sign(h)))) / sum(p)
@@ -113,47 +158,94 @@ export function win(left, d, h) {
 export function after(left, d, h, points) {
   return win(left - 1, d + points, points > 0 ? 'Yellow' : points < 0 ? 'Red' : h)
 }
-// One hammer stone remains. Enumerate feasible scoring outcomes in hammer coordinates.
-export function finalStone(h, b) {
-  if (!b || b.count == null || (!b.lying && b.count > 0)) return null
+// A final delivery cannot give away more counters than the opponent lies.
+// Every branch is a signed end score in Red coordinates.
+export function finalStone(h, b, left = 1, d = 0) {
+  if (
+    !h ||
+    !Number.isInteger(b?.count) ||
+    b.count < 0 ||
+    b.count > 8 ||
+    (b.count && !teams.includes(b.lying))
+  )
+    return null
   const n = b.count,
-    blocked = b.guarded || b.ring === 'button'
-  const outcomes = new Map()
-  function add(points, p) {
-    const k = points * sign(h)
-    outcomes.set(k, (outcomes.get(k) || 0) + p)
+    own = h === 'Red' ? b.redStones : b.yellowStones
+  const results = new Map()
+  const add = (points, p) => {
+    if (p <= 0) return
+    const k = points * sign(h) || 0
+    results.set(k, (results.get(k) || 0) + p)
   }
+  const margin = d * sign(h)
   if (!n) {
-    add(1, 0.73)
-    add(0, 0.27)
+    const blank = left === 1 ? (margin > 0 ? 0.98 : 0.15) : margin > 0 ? 0.65 : 0.27
+    add(0, blank)
+    add(1, 1 - blank)
   } else if (b.lying === h) {
-    add(Math.min(8, n + 1), blocked ? 0.42 : 0.64)
-    add(n, blocked ? 0.58 : 0.36)
+    const blank = n === 1 && left > 1 && margin > 0 ? 0.14 : 0
+    add(Math.min(8, n + 1), 0.44)
+    add(n - 1, 0.06 + blank)
+    add(n, 0.5 - blank)
   } else {
-    const make = blocked ? 0.36 : 0.61
-    add(-n, 1 - make - 0.09)
-    add(n > 1 ? 1 - n : 0, 0.09)
-    add(1, make)
+    let make = n === 1 ? 0.64 : n === 2 ? 0.46 : 0.34
+    if (b.guarded) make = n > 1 ? 0.24 : ['button', '4ft'].includes(b.ring) ? 0.34 : 0.43
+    else if (b.ring === '12ft') make = Math.min(0.78, make + 0.08)
+    // A single open counter can be rolled out for a blank. A second point requires backing.
+    const blank = n === 1 && !own && !b.guarded && left > 1 ? make * (margin >= 0 ? 0.26 : 0.08) : 0
+    const two = own > 0 ? make * 0.18 : 0
+    const cut = n >= 2 ? (1 - make) * 0.26 : 0
+    add(0, blank)
+    add(2, two)
+    add(1, make - blank - two)
+    add(1 - n, cut)
+    add(-n, 1 - make - cut)
   }
-  return [...outcomes]
+  return [...results]
 }
 export function boardWP(left, d, h, k, b) {
   const base = win(left, d, h)
-  if (base == null || k === 0 || !b) return base
-  const dist = finalStone(h, b)
+  if (base == null || k <= 0 || !b) return base
+  const dist = finalStone(h, b, left, d)
   if (!dist) return base
-  const exact = sum(dist.map(([delta, p]) => p * after(left, d, h, delta)))
-  const t = k / 15,
-    weight = t * t * (3 - 2 * t)
-  const guards = (b.redGuards ?? 0) - (b.yellowGuards ?? 0)
-  const parity = (k % 2 ? 1 : -1) * sign(h) * 0.008
-  const setup = Math.max(-0.06, Math.min(0.06, guards * 0.012)) + parity
-  return Math.max(0, Math.min(1, base + (exact - base) * weight + setup * t * (1 - t) * 4))
+  const value = (points) => after(left, d, h, points)
+  if (k >= 15) return sum(dist.map(([points, p]) => p * value(points)))
+  const mu = sum(dist.map(([points, p]) => points * p))
+  const variance = sum(dist.map(([points, p]) => (points - mu) ** 2 * p))
+  const t = (15 - k) / 14
+  const turn = k % 2 === 0 ? -0.72 * sign(h) * (b.count ? 1 : 0.65) : 0
+  const stones = (b.redStones ?? 0) - (b.yellowStones ?? 0),
+    guards = (b.redGuards ?? 0) - (b.yellowGuards ?? 0)
+  const center = mu + turn + t * (0.12 * stones + 0.08 * guards)
+  const sigma = Math.max(0.25, Math.sqrt(variance) * (1 - t) + 1.65 * t)
+  const weights = Array.from({ length: 9 }, (_, i) => Math.exp(-0.5 * ((i - 4 - center) / sigma) ** 2))
+  const conditional = sum(weights.map((p, i) => p * value(i - 4))) / sum(weights)
+  const prior = Math.min(0.95, t ** 1.05)
+  return prior * base + (1 - prior) * conditional
+}
+// Use only the pre-shot board. Without a count the +/- one end-score contrast is a fallback.
+export function spreadBefore(left, d, h, rock, b) {
+  if (!h || d == null || !rock) return null
+  const valid = Number.isInteger(b?.count) && (!b.count || teams.includes(b.lying))
+  const branch = (team) => {
+    const n = valid && b.lying === team ? Math.min(8, b.count + 1) : 1
+    if (!valid || rock === 16) return after(left, d, h, n * sign(team))
+    const field = team === 'Red' ? 'redStones' : 'yellowStones'
+    return boardWP(left, d, h, rock, {
+      ...b,
+      lying: team,
+      count: n,
+      [field]: Math.min(8, (b[field] || 0) + 1),
+    })
+  }
+  return Math.abs(branch('Red') - branch('Yellow'))
 }
 export const method =
-  'Club League uses a heuristic score and hammer model with about 27% steals, 5% blanks and 67% extra-end hammer wins. House position, guards and turn order blend into a discrete last-rock estimate. It is not a trained predictor. Calls, split timings and win probabilities are estimates from sampled silent frames and game state. Missing observations can leave changes unattributed.'
+  'Club League estimates use score, hammer and remaining ends. A board-based scoring distribution blends into discrete last-rock outcomes. Leverage compares possible scoring shifts with a tied opening end. An extra end gives hammer a 67% baseline. These are heuristics. Calls, timings and house positions are estimated from silent frames. Missing observations may leave changes unattributed.'
 export function recalculate(game) {
-  let score = [0, 0],
+  const hasScore = game.ends.some((e) => Number.isInteger(e.points) || e.observedScore)
+  const standardSpread = spreadBefore(game.config.ends, 0, 'Red', 16, null)
+  let score = game.ends[0]?.observedScore ?? (hasScore ? [0, 0] : null),
     hammer = game.config.hammer,
     seq = 0,
     adjust = 0
@@ -187,7 +279,18 @@ export function recalculate(game) {
     e.endWP = e.outcomes?.[e.points] ?? null
     e.count = e.shots.length
     e.warning = e.count !== 16 && !e.conceded
+    const pairs = new Map()
+    for (const s of e.shots) {
+      s.identityWarning = false
+      if (!s.rock || s.provisional) continue
+      const key = Math.floor((s.rock - 1) / 4) + '-' + (s.rock % 2)
+      const partner = pairs.get(key)
+      if (partner && partner.stick != null && s.stick != null && partner.stick !== s.stick)
+        partner.identityWarning = s.identityWarning = true
+      pairs.set(key, s)
+    }
     let prev = e.startWP
+    let priorBoard = null
     for (const s of e.shots) {
       const known = Number.isInteger(s.rock) && s.rock >= 1 && s.rock <= 16
       const team = (known && slotTeam(hammer, s.rock)) || s.color || null
@@ -202,9 +305,11 @@ export function recalculate(game) {
         hammer: hammer && team ? hammer === team : null,
         direction: e.direction,
         entering: score,
-        check: !known || !team || !!(s.color && s.color !== team),
+        check:
+          !known || !team || s.identityWarning || !!s.colorConflict || !!(s.color && s.color !== team),
         final:
           known &&
+          !e.processing &&
           s === e.shots.at(-1) &&
           (s.rock === 16 || (!e.partial && e.points != null) || !!e.conceded),
         time: time(s.at),
@@ -229,8 +334,9 @@ export function recalculate(game) {
       } else s.wpAfter = null
       s.wpa = s.wpAfter != null && s.wpBefore != null ? s.wpAfter - s.wpBefore : null
       s.own = s.wpa != null && team ? s.wpa * sign(team) : null
-      s.leverage =
-        known && e.outcomes ? Math.abs(e.outcomes[1] - e.outcomes[-1]) * (0.5 + s.rock / 16) : null
+      s.leverage = known ? spreadBefore(left, d, hammer, s.rock, s.before ?? priorBoard) : null
+      s.leverageIndex = s.leverage != null && standardSpread ? s.leverage / standardSpread : null
+      priorBoard = s.after
       if (s.importedWP) {
         const { before, after, wpa, own } = s.importedWP
         Object.assign(s, { wpBefore: before, wpAfter: after, wpa, own })

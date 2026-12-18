@@ -42,14 +42,25 @@ export function videoClient(g, signal, log, stats) {
     }
     if (!process.env.GEMINI_API_KEY) throw Error('YouTube analysis needs GEMINI_API_KEY.')
     let failure
-    for (const model of models) {
-      for (let attempt = 0; attempt < 2; attempt++) {
+    let retryAfter = 0
+    const retryable = []
+    // Rotate through the configured models before retrying a capacity error once.
+    for (const model of [...models, null]) {
+      const retry = model == null
+      if (retry) {
+        if (!retryable.length) break
+        if (stats.limit != null && stats.calls >= stats.limit) throw failure
+        log('Gemini busy · retrying in ' + retryAfter + 's')
+        await pause(retryAfter * 1000, null, { signal })
+      }
+      const selected = retry ? retryable[0] : model
+      for (let attempt = 0; attempt < (retry ? 1 : 2); attempt++) {
         await pause(Math.max(0, last + 2100 - Date.now()), null, { signal })
         countRequest(stats)
-        log(name + ' · ' + model + ' · ' + start + '–' + end + 's')
+        log(name + ' · ' + selected + ' · ' + start + '–' + end + 's')
         const response = await fetch(
           'https://generativelanguage.googleapis.com/v1beta/models/' +
-            encodeURIComponent(model) +
+            encodeURIComponent(selected) +
             ':generateContent',
           {
             method: 'POST',
@@ -71,19 +82,29 @@ export function videoClient(g, signal, log, stats) {
           },
         )
         last = Date.now()
-        const result = await response.json()
+        const result = await response.json().catch(() => {
+          if (response.ok) throw Error('Gemini returned unreadable data during ' + name)
+          return {}
+        })
         if (!response.ok) {
           const message = String(result.error?.message || response.statusText)
             .replaceAll(process.env.GEMINI_API_KEY, '[redacted]')
             .replace(/AIza[\w-]+/g, '[redacted]')
             .slice(0, 280)
-          failure = Error('Gemini ' + response.status + ' (' + model + '): ' + message)
+          failure = Error('Gemini ' + response.status + ' (' + selected + '): ' + message)
+          if (!retry && [502, 503, 504].includes(response.status)) {
+            const wait = Number(response.headers.get('retry-after')) || 12
+            if (wait > 0 && wait <= 60) {
+              retryable.push(selected)
+              retryAfter = Math.max(retryAfter, wait)
+            }
+          }
           if ([404, 429, 500, 502, 503, 504].includes(response.status)) break
           throw failure
         }
         recordUsage(
           stats,
-          model,
+          selected,
           result.usageMetadata?.totalTokenCount,
           result.usageMetadata?.promptTokenCount,
         )
@@ -101,10 +122,19 @@ export function videoClient(g, signal, log, stats) {
             'No Gemini observations: ' +
               (result.promptFeedback?.blockReason || candidate?.finishReason || 'empty response'),
           )
-        const checked = schema.safeParse(JSON.parse(text))
-        if (!checked.success)
-          throw Error('Invalid Gemini ' + name + ' response: ' + checked.error.issues[0].message)
-        const value = { data: checked.data, model }
+        let parsed
+        try {
+          parsed = JSON.parse(text)
+        } catch {
+          failure = Error('Malformed Gemini response during ' + name)
+          continue
+        }
+        const checked = schema.safeParse(parsed)
+        if (!checked.success) {
+          failure = Error('Invalid Gemini ' + name + ' response: ' + checked.error.issues[0].message)
+          continue
+        }
+        const value = { data: checked.data, model: selected }
         db.prepare('INSERT OR REPLACE INTO cache VALUES(?,?,?)').run(g.id, key, JSON.stringify(value))
         return value
       }
