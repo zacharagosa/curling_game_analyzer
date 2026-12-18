@@ -573,7 +573,7 @@ const playbook =
     'If the score or hammer is missing, do not infer a tie, a lead, a margin or win odds. Focus on phase and conditional shots. House angles may be missing. Favor Defensible and Low certainty over a harsh verdict that depends on an unseen port.',
     'Board geometry can override any suggestion. Distinguish a freeze from a draw deep enough to give backing, a split pair from an exposed double, and clearing cover from removing a counter. Never assume which stone a hit targets or infer a violation. Missing information requires conditional advice.',
   ].join(' ') + ' '
-export async function strategy(g, ask, report, stats) {
+export async function strategy(g, ask, report, stats, modelProfile) {
   recalculate(g)
   const decisions = {},
     ends = [],
@@ -660,7 +660,7 @@ export async function strategy(g, ask, report, stats) {
     ends.push({ number: e.number, ...data })
   }
   const cards = metrics(g, decisions)
-  const { data } = await ask(
+  const { data, model } = await ask(
     'review',
     overview,
     playbook +
@@ -690,6 +690,15 @@ export async function strategy(g, ask, report, stats) {
     [],
     32768,
   )
-  g.strategy = { ...data, unknown, decisions, cards, ends, usage: { ...stats, snapshots } }
+  g.strategy = {
+    ...data,
+    model,
+    modelProfile,
+    unknown,
+    decisions,
+    cards,
+    ends,
+    usage: { ...stats, snapshots },
+  }
   publish(g)
 }

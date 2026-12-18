@@ -1,3 +1,4 @@
+import { modelProfiles, defaultProfile } from '../shared/models.js'
 import { readShots } from '../shared/import.js'
 import http from 'node:http'
 import { createReadStream, statSync, appendFileSync, rmSync } from 'node:fs'
@@ -36,7 +37,9 @@ if (prod && !origin) throw Error('Set APP_ORIGIN to the public HTTPS origin.')
 if (prod && (!origin.startsWith('https://') || new URL(origin).origin !== origin))
   throw Error('APP_ORIGIN must be an HTTPS origin without a path or trailing slash.')
 const team = z.enum(teams)
+const modelProfile = z.enum(modelProfiles)
 const cfg = z.object({
+  modelProfile: modelProfile.optional(),
   video: z.string().transform(videoId),
   source: z.enum(['youtube', 'mp4']).default('mp4'),
   upload: z.uuid().optional(),
@@ -248,6 +251,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (post && p === '/api/games') {
       const c = cfg.parse(await json())
+      c.modelProfile ??= defaultProfile(c.quality)
       idle()
       check(process.env.OPENAI_API_KEY, 'The server needs OPENAI_API_KEY.', 503)
       if (c.source === 'youtube') {
@@ -427,7 +431,10 @@ const server = http.createServer(async (req, res) => {
         g.ends.some((e) => e.shots.some((s) => s.rock != null && !s.provisional)),
         'Confirm rock numbers before generating decisions.',
       )
-      start(g, 'strategy')
+      const profile = modelProfile.parse(
+        data.modelProfile ?? g.config.modelProfile ?? defaultProfile(g.config.quality),
+      )
+      start(g, 'strategy', { modelProfile: profile })
     } else if (action === 'repair') {
       check(
         g.config.quality !== 'Quick' && !g.imported,

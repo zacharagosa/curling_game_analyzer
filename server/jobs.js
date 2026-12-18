@@ -47,10 +47,11 @@ export function start(g, kind, options = {}, makeClient = client) {
     publish(g)
   }
   save()
-  const ask = makeClient(g, signal, log, job.stats)
+  const profile = options.modelProfile ?? g.config.modelProfile ?? 'classic'
+  const ask = makeClient(g, signal, log, job.stats, profile)
   return (async () => {
     try {
-      if (kind === 'strategy') await strategy(g, ask, report, job.stats)
+      if (kind === 'strategy') await strategy(g, ask, report, job.stats, profile)
       else await analyze(g, ask, report, options)
       signal.throwIfAborted()
       Object.assign(job, {

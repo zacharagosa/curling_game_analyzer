@@ -20,6 +20,7 @@ globalThis.fetch = async (url, options) => {
   }
   const body = JSON.parse(options.body)
   if (url.startsWith('https://generativelanguage.googleapis.com/')) {
+    assert.ok(url.endsWith('/models/gemini-4-neon:generateContent'))
     const [video] = body.contents[0].parts
     assert.equal(video.fileData.fileUri, 'https://www.youtube.com/watch?v=12345678901')
     assert.deepEqual(video.videoMetadata, { startOffset: '8674s', endOffset: '9274s', fps: 0.5 })
@@ -37,6 +38,9 @@ globalThis.fetch = async (url, options) => {
   }
   assert.equal(url, 'https://api.openai.com/v1/responses')
   assert.equal(body.text.format.name, 'film_review')
+  assert.equal(body.model, 'gpt-6.3-astra')
+  assert.equal(body.reasoning.effort, 'medium')
+  assert.ok(!Object.hasOwn(body, 'temperature'))
   const data = {
     summary: 'Mixed timing evidence',
     caveat: 'Verify the overlay.',

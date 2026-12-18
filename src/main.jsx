@@ -1,3 +1,4 @@
+import { profileLabel } from '../shared/models'
 import { metrics, needsPhase } from '../shared/strategy'
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -177,6 +178,7 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
               g.config.sheet ? 'Sheet ' + g.config.sheet : null,
               g.config.date ? new Date(g.config.date).toLocaleDateString() : null,
               g.config.quality,
+              g.config.modelProfile && profileLabel(g.config.modelProfile, g.config.source),
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -362,12 +364,14 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
             {...{ g, s, tab, low, toggle, select, job, offline, locked, jump }}
             switchTab={setTab}
             fix={setFix}
-            generate={() =>
+            generate={(modelProfile) =>
               confirm(
-                'Generate a new decision review with OpenAI? This replaces the current review, ignores local overrides and can make over ' +
+                'Generate a new decision review with ' +
+                  (modelProfile === 'neon-astra' ? 'GPT-6.3 Astra' : 'the Classic models') +
+                  '? This replaces the current review, ignores local overrides and can make over ' +
                   g.summary.assigned +
                   ' paid requests.',
-              ) && action('strategy').catch(notify)
+              ) && action('strategy', { modelProfile }).catch(notify)
             }
           />
         </div>

@@ -102,9 +102,15 @@ try {
   await page.keyboard.press('Escape')
   await button('Analyze game').click()
   await button('Upload MP4').click()
+  await button('Astra').click()
+  await page.getByText(/GPT-6.3 Astra reviews silent frames/).waitFor()
   await page.getByText(/Choose a matching MP4/).waitFor()
   assert.ok(await button('Start analysis').isDisabled())
   await button('YouTube link').click()
+  await button('Classic').click()
+  assert.equal(await button('Classic').getAttribute('aria-pressed'), 'true')
+  await button('Neon + Astra').click()
+  await page.getByText(/Gemini 4 Neon reads/).waitFor()
   await page.getByPlaceholder('Paste a YouTube link').fill('https://youtu.be/12345678901?t=11312')
   await button('Inspect').click()
   await button('2:24:34 Second draw').click()
@@ -135,6 +141,21 @@ try {
   assert.equal(submitted.start, 8674)
   assert.equal(submitted.end, 9274)
   assert.equal(submitted.quality, 'Quick')
+  assert.equal(submitted.modelProfile, 'neon-astra')
+  assert.deepEqual(
+    savedReview.job.stats.byModel.map((m) => m.model),
+    ['gemini-4-neon', 'gpt-6.3-astra'],
+  )
+  assert.equal(
+    (
+      await api('games', {
+        method: 'POST',
+        headers,
+        data: { ...submitted, modelProfile: 'unsupported' },
+      })
+    ).status(),
+    400,
+  )
   assert.equal(submitted.source, 'youtube')
   assert.equal(submitted.upload, undefined)
   assert.equal((await api(saved + '/movie')).status(), 404)
@@ -190,6 +211,9 @@ try {
   await page.getByRole('heading', { name: 'Imported test recording' }).waitFor()
   await button('Strategy').click()
   await page.locator('article').first().waitFor()
+  await page.getByText('Advanced review', { exact: true }).click()
+  await button('Astra').click()
+  assert.equal(await button('Astra').getAttribute('aria-pressed'), 'true')
   assert.equal(await page.locator('article').count(), 1)
   await page.getByLabel('Decision team').selectOption('Yellow')
   await page.getByText('No decisions match these filters.').waitFor()

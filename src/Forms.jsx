@@ -1,3 +1,4 @@
+import { defaultProfile, profileLabel } from '../shared/models'
 import React, { useState, useEffect, useRef } from 'react'
 import { Video, ArrowRight, Search, ChevronDown, RefreshCw, Info } from 'lucide-react'
 import { Modal, api, Choose, Dot, ErrorLine, result } from './common'
@@ -5,6 +6,7 @@ import { videoId, time, seconds, teams, quickLimit } from '../shared/curling'
 export function Analyze({ close, auth, created }) {
   const [source, setSource] = useState('YouTube link'),
     [quality, qualitySet] = useState('Quick'),
+    [selection, setSelection] = useState(null),
     [info, inspectSet] = useState(null),
     [start, startSet] = useState('0:00:00'),
     [end, endSet] = useState(''),
@@ -14,6 +16,9 @@ export function Analyze({ close, auth, created }) {
     [file, fileSet] = useState(null)
   const upload = useRef({})
   const youtube = source === 'YouTube link'
+  const modelProfile = selection ?? defaultProfile(quality)
+  const advanced = modelProfile === 'neon-astra'
+  const label = profileLabel('neon-astra', youtube ? 'youtube' : 'mp4')
   const missing = !auth.analysis
     ? 'Set OPENAI_API_KEY for grading.'
     : youtube && !auth.youtubeAnalysis
@@ -48,6 +53,7 @@ export function Analyze({ close, auth, created }) {
         ends: +form.ends,
         hammer: form.hammer || null,
         quality,
+        modelProfile,
         start: seconds(start),
         end: end ? seconds(end) : null,
         date: info?.date,
@@ -226,10 +232,23 @@ export function Analyze({ close, auth, created }) {
               set={qualitySet}
             />
           </div>
+          <div className="spread wrap">
+            <strong>Models</strong>
+            <Choose
+              items={[label, 'Classic']}
+              value={advanced ? label : 'Classic'}
+              set={(v) => setSelection(v === 'Classic' ? 'classic' : 'neon-astra')}
+            />
+          </div>
           <small>
-            {youtube
-              ? 'Gemini reads the selected public YouTube range. OpenAI grades the shots and reviews strategy. No upload required.'
-              : 'OpenAI analyzes silent frames from your upload.'}
+            {advanced
+              ? youtube
+                ? 'Gemini 4 Neon reads the YouTube footage. GPT-6.3 Astra grades shots and reviews strategy.'
+                : 'GPT-6.3 Astra reviews silent frames from the MP4 and grades shots.'
+              : youtube
+                ? 'Gemini reads the selected YouTube range. OpenAI grades shots and reviews strategy.'
+                : 'OpenAI analyzes silent frames from your upload.'}
+            {advanced && ' These models may cost more per request.'}
           </small>
           <div className="notice">
             <Info />{' '}

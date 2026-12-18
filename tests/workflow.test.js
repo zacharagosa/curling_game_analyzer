@@ -393,3 +393,67 @@ test('a Standard job publishes observations before grading and resumes completed
   assert.deepEqual(calls, ['audit', 'tie'])
   assert.equal(store.load(g.id).job.status, 'completed')
 })
+
+test('Astra evaluates every quality level and keeps its independent audit and tie breaker distinct', async (t) => {
+  const { z } = await import('zod')
+  const schema = z.object({ rating: z.string() })
+  const stats = { calls: 0, tokens: 0, hits: 0 }
+  const trace = []
+  process.env.OPENAI_API_KEY = 'test-only'
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    const req = JSON.parse(body)
+    trace.push(req.model)
+    assert.equal(req.reasoning?.effort, 'medium')
+    assert.equal(req.text.format.strict, true)
+    assert.equal(req.temperature, undefined)
+    return Response.json({
+      output: [{ content: [{ type: 'output_text', text: '{"rating":"Good"}' }] }],
+    })
+  })
+  const request = async (g, stage, skip = []) =>
+    client(g, new AbortController().signal, () => {}, stats)(stage, schema, 'call', null, skip)
+  for (const quality of ['Quick', 'Fast', 'Standard']) {
+    const g = store.createGame(
+      { ...quickConfig, modelProfile: 'neon-astra', quality, video: quality },
+      email,
+    )
+    const { model } = await request(g, 'grade')
+    assert.equal(model, 'gpt-6.3-astra')
+    await request(store.load(g.id).game, 'grade')
+    if (quality === 'Standard') {
+      const audit = await request(g, 'audit', [model])
+      await request(g, 'tie', [model, audit.model])
+    }
+  }
+  assert.deepEqual(trace, [
+    'gpt-6.3-astra',
+    'gpt-6.3-astra',
+    'gpt-6.3-astra',
+    'gpt-6.2-astra',
+    'gpt-6-astra',
+  ])
+  assert.equal(stats.hits, 3)
+})
+test('changing model profiles for a saved review keeps original observations and caches separate', async (t) => {
+  const { z } = await import('zod')
+  const g = store.createGame({ ...quickConfig, modelProfile: 'classic' }, email)
+  const stats = { calls: 0, hits: 0, tokens: 0 }
+  const signal = new AbortController().signal
+  const clip = { start: g.config.start, end: g.config.start + 30, fps: 1 }
+  const schema = z.object({ seen: z.boolean() })
+  const requests = []
+  process.env.GEMINI_API_KEY = 'test-only'
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    requests.push(url)
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"seen":true}' }] } }] })
+  })
+  for (const profile of [undefined, 'neon-astra', undefined, 'neon-astra']) {
+    const ask = client(g, signal, () => {}, stats, profile)
+    await ask('board', schema, 'Read the house', clip)
+  }
+  assert.equal(requests.length, 2)
+  assert.notEqual(requests[0], requests[1])
+  assert.match(requests[1], /gemini-4-neon/)
+  assert.equal(stats.hits, 2)
+  assert.equal(store.load(g.id).game.config.modelProfile, 'classic')
+})

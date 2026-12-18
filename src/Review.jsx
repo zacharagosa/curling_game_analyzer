@@ -1,3 +1,4 @@
+import { defaultProfile, profileLabel } from '../shared/models'
 import { Decisions, EndComparison } from './Decisions'
 import { Coaching } from './Coaching'
 import React, { useState, useEffect, useRef } from 'react'
@@ -342,13 +343,30 @@ function Card({ card: c, review: r }) {
 }
 function Strategy({ g, s, select, offline, locked, generate, job, jump }) {
   const r = g.strategy
+  const [profile, setProfile] = useState(
+    r?.modelProfile ?? g.config.modelProfile ?? defaultProfile(g.config.quality),
+  )
+  const strategySource = g.config.quality === 'Standard' ? g.config.source : 'text'
+  const label = profileLabel('neon-astra', strategySource)
+  const picker = (
+    <div className="spread wrap">
+      <strong>Review models</strong>
+      <Choose
+        items={[label, 'Classic']}
+        value={profileLabel(profile, strategySource)}
+        set={(v) => setProfile(v === 'Classic' ? 'classic' : 'neon-astra')}
+      />
+    </div>
+  )
   return (
     <>
       {g.filmReview && (
         <div className="block">
           <h3>Game strategy</h3>
           <p>{g.filmReview.summary}</p>
-          <small>{g.filmReview.caveat}</small>
+          <small>
+            {g.filmReview.caveat} {g.filmReview.model && ' · ' + g.filmReview.model}
+          </small>
           {g.filmReview.notes.map((note, i) => (
             <div key={i}>
               <button className="link" onClick={() => jump(note.at)}>
@@ -363,15 +381,22 @@ function Strategy({ g, s, select, offline, locked, generate, job, jump }) {
       <Coaching g={g} s={s} select={select} offline={offline} />
       <div className="block">
         {!offline && !!g.summary.assigned && !r?.imported && (
-          <button disabled={locked || !g.summary.total} className="primary" onClick={generate}>
-            <Sparkles />
-            {job?.kind === 'strategy' && job.status === 'failed'
-              ? 'Retry'
-              : r
-                ? 'Regenerate'
-                : 'Generate'}{' '}
-            strategy review
-          </button>
+          <>
+            {picker}
+            <button
+              disabled={locked || !g.summary.total}
+              className="primary"
+              onClick={() => generate(profile)}
+            >
+              <Sparkles />
+              {job?.kind === 'strategy' && job.status === 'failed'
+                ? 'Retry'
+                : r
+                  ? 'Regenerate'
+                  : 'Generate'}{' '}
+              strategy review
+            </button>
+          </>
         )}
         {!r && (
           <p>
@@ -393,6 +418,7 @@ function Strategy({ g, s, select, offline, locked, generate, job, jump }) {
             </small>
             {r.usage && (
               <small>
+                {r.model && r.model + ' · '}
                 {r.usage.calls} calls · {r.usage.tokens} tokens · {r.usage.hits} cached ·{' '}
                 {r.usage.snapshots} snapshots
               </small>
@@ -410,7 +436,8 @@ function Strategy({ g, s, select, offline, locked, generate, job, jump }) {
                   The imported decisions are available below. Generate a fresh review of the saved calls
                   and pre-shot context with OpenAI. This uses paid requests.
                 </p>
-                <button disabled={locked} onClick={generate}>
+                {picker}
+                <button disabled={locked} onClick={() => generate(profile)}>
                   Regenerate strategy review
                 </button>
               </details>

@@ -1,9 +1,10 @@
+import { neon } from '../shared/models.js'
 import { countRequest, recordUsage } from './usage.js'
 import { z } from 'zod'
 import { setTimeout as pause } from 'node:timers/promises'
 import { db, digest } from './store.js'
 
-const models = (process.env.GEMINI_MODELS || 'gemini-3.5-flash-lite,gemini-3.1-flash-lite')
+const classicModels = (process.env.GEMINI_MODELS || 'gemini-3.5-flash-lite,gemini-3.1-flash-lite')
   .split(',')
   .map((m) => m.trim())
   .filter(Boolean)
@@ -12,7 +13,8 @@ function offset(seconds) {
   return Number(seconds.toFixed(3)) + 's'
 }
 
-export function videoClient(g, signal, log, stats) {
+export function videoClient(g, signal, log, stats, profile = g.config.modelProfile) {
+  const models = profile === 'neon-astra' ? [neon] : classicModels
   let last = 0
   return async function watch(name, schema, prompt, clip, budget) {
     signal.throwIfAborted()

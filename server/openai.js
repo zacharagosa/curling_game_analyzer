@@ -1,3 +1,4 @@
+import { astra } from '../shared/models.js'
 import { countRequest, recordUsage } from './usage.js'
 import { z } from 'zod'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -9,16 +10,21 @@ export const models = (process.env.OPENAI_MODELS || 'gpt-5.4,gpt-5.4-mini,gpt-5-
   .split(',')
   .map((x) => x.trim())
   .filter(Boolean)
-export function client(g, signal, log, stats) {
-  const watch = g.config.source === 'youtube' ? videoClient(g, signal, log, stats) : null
+export function client(g, signal, log, stats, profile = g.config.modelProfile) {
+  const watch = g.config.source === 'youtube' ? videoClient(g, signal, log, stats, profile) : null
   const fast = g.config.quality !== 'Standard'
-  const order = fast ? [...models.slice(1), models[0]] : models
+  const premium = profile === 'neon-astra'
+  const order = premium ? astra : fast ? [...models.slice(1), models[0]] : models
   let last = 0
   return async function ask(name, schema, prompt, clip = null, exclude = [], budget = 8192) {
     if (clip && watch) return watch(name, schema, prompt, clip, budget)
     const json = z.toJSONSchema(schema, { target: 'draft-7' })
     delete json.$schema
-    const key = digest(JSON.stringify([name, json, prompt, clip, order, exclude]))
+    // Keep legacy request keys stable so interrupted games can reuse their cache.
+    const cacheFields = [name, json, prompt, clip, order, exclude]
+    const effort = premium ? 'medium' : 'low'
+    if (premium) cacheFields.push(effort)
+    const key = digest(JSON.stringify(cacheFields))
     const hit = db.prepare('SELECT value FROM cache WHERE game=? AND key=?').get(g.id, key)
     signal.throwIfAborted()
     if (hit) {
@@ -51,7 +57,7 @@ export function client(g, signal, log, stats) {
           max_output_tokens: budget * (attempt + 1),
           text: { format: { type: 'json_schema', strict: true, name, schema: json } },
         }
-        if (/^gpt-5|^o\d/.test(model)) body.reasoning = { effort: 'low' }
+        if (/^gpt-[56]|^o\d/.test(model)) body.reasoning = { effort }
         else body.temperature = 0
         countRequest(stats)
         log(
