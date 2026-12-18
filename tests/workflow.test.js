@@ -186,6 +186,95 @@ test('job lock, cancellation, recovery, standard audit, no scoreboard and separa
   assert.equal(store.load(g.id).game.strategy.cards[1].dqi, 70)
 })
 
+test('overlapping Neon observations preserve order, checks and the prior delivery time', async (t) => {
+  const prev = process.env.NEON_VIDEO_CONCURRENCY
+  t.after(() => {
+    if (prev == null) delete process.env.NEON_VIDEO_CONCURRENCY
+    else process.env.NEON_VIDEO_CONCURRENCY = prev
+  })
+  const run = async (limit) => {
+    process.env.NEON_VIDEO_CONCURRENCY = String(limit)
+    const g = store.createGame(
+      {
+        ...config,
+        source: 'youtube',
+        modelProfile: 'neon-astra',
+        end: 140,
+      },
+      email,
+    )
+    const base = fake()
+    let active = 0,
+      peak = 0
+    const clips = []
+    await start(g, 'analysis', {}, () => async (name, schema, prompt, clip, ...args) => {
+      if (clip) clips.push([name, clip.start, clip.end])
+      const result = await base(name, schema, prompt, clip, ...args)
+      const data = result.data
+      if (name === 'scout') data.ends[0].end = 140
+      if (name === 'detect')
+        data.throws = [27, 67, 107].map((at, i) => ({
+          at,
+          far: at + 13,
+          color: i === 1 ? 'Red' : 'Yellow',
+          stick: true,
+        }))
+      if (name === 'broom') {
+        peak = Math.max(peak, ++active)
+        if (clip.end === 27) await new Promise((resolve) => setTimeout(resolve, 15))
+        active--
+      }
+      if (name === 'execution' && clip.start === 61) data.deliveredTeam = 'Red'
+      if (name === 'grade') data.grades = [1, 2, 3].map((rock) => ({ ...rating, rock }))
+      return result
+    })
+    const { game, job } = store.load(g.id)
+    assert.equal(job.status, 'completed', job.message)
+    assert.equal(peak, limit)
+    assert.deepEqual(
+      game.ends[0].shots.map((s) => s.at),
+      [27, 67, 107],
+    )
+    return { ends: game.ends, clips: clips.sort() }
+  }
+  assert.deepEqual(await run(2), await run(1))
+})
+
+test('one failed clip aborts pending reads and preserves the cause for resume', async (t) => {
+  const prev = process.env.NEON_VIDEO_CONCURRENCY
+  t.after(() => {
+    if (prev == null) delete process.env.NEON_VIDEO_CONCURRENCY
+    else process.env.NEON_VIDEO_CONCURRENCY = prev
+  })
+  process.env.NEON_VIDEO_CONCURRENCY = '2'
+  const g = store.createGame(
+    { ...config, source: 'youtube', modelProfile: 'neon-astra', end: 800 },
+    email,
+  )
+  let sent = 0,
+    stopped = 0
+  await start(g, 'analysis', {}, (_, signal) => async (name, ...args) => {
+    if (name === 'scout') {
+      const result = await fake()(name, ...args)
+      result.data.ends[0].end = 800
+      return result
+    }
+    assert.equal(name, 'detect')
+    if (++sent === 2) throw Error('Missing clip')
+    return new Promise((_, reject) =>
+      signal.addEventListener('abort', () => {
+        stopped++
+        reject(signal.reason)
+      }),
+    )
+  })
+  const { job } = store.load(g.id)
+  assert.equal(job.status, 'failed')
+  assert.equal(job.message, 'Missing clip')
+  assert.equal(sent, 2)
+  assert.equal(stopped, 1)
+})
+
 const { time } = await import('../shared/curling.js')
 const { verifiedEnds } = await import('../server/segments.js')
 const quickConfig = {
@@ -443,7 +532,15 @@ test('changing model profiles for a saved review keeps original observations and
   const schema = z.object({ seen: z.boolean() })
   const requests = []
   process.env.GEMINI_API_KEY = 'test-only'
-  t.mock.method(globalThis, 'fetch', async (url) => {
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    const { generationConfig } = JSON.parse(body)
+    if (url.includes('/gemini-4-neon:')) {
+      assert.equal(generationConfig.thinkingConfig.thinkingLevel, 'MEDIUM')
+      assert.equal(generationConfig.maxOutputTokens, 16384)
+    } else {
+      assert.equal(generationConfig.thinkingConfig, undefined)
+      assert.equal(generationConfig.maxOutputTokens, 8192)
+    }
     requests.push(url)
     return Response.json({ candidates: [{ content: { parts: [{ text: '{"seen":true}' }] } }] })
   })

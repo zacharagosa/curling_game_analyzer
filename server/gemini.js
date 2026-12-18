@@ -15,7 +15,7 @@ function offset(seconds) {
 
 export function videoClient(g, signal, log, stats, profile = g.config.modelProfile) {
   const models = profile === 'neon-astra' ? [neon] : classicModels
-  let last = 0
+  let nextStart = 0
   return async function watch(name, schema, prompt, clip, budget) {
     signal.throwIfAborted()
     const { start, end, fps } = clip
@@ -56,8 +56,15 @@ export function videoClient(g, signal, log, stats, profile = g.config.modelProfi
         await pause(retryAfter * 1000, null, { signal })
       }
       const selected = retry ? retryable[0] : model
+      // Neon counts reasoning against the output ceiling. A 20-minute scout can
+      // exhaust 8K before returning any JSON. Keep successful clip results reusable.
+      const outputBudget = selected === neon ? Math.max(16384, budget) : budget
       for (let attempt = 0; attempt < (retry ? 1 : 2); attempt++) {
-        await pause(Math.max(0, last + 2100 - Date.now()), null, { signal })
+        // Reserve a slot before yielding so parallel clip reads cannot burst.
+        const now = Date.now()
+        const slot = Math.max(now, nextStart)
+        nextStart = slot + 2100
+        await pause(slot - now, null, { signal })
         countRequest(stats)
         log(name + ' · ' + selected + ' · ' + start + '–' + end + 's')
         const response = await fetch(
@@ -78,12 +85,13 @@ export function videoClient(g, signal, log, stats, profile = g.config.modelProfi
                 responseJsonSchema: json,
                 mediaResolution: 'MEDIA_RESOLUTION_HIGH',
                 temperature: 0,
-                maxOutputTokens: Math.min(65536, budget * (attempt + 1)),
+                ...(selected === neon ? { thinkingConfig: { thinkingLevel: 'MEDIUM' } } : {}),
+                maxOutputTokens: Math.min(65536, outputBudget * (attempt + 1)),
               },
             }),
           },
         )
-        last = Date.now()
+        if (selected !== neon) nextStart = Date.now() + 2100
         const result = await response.json().catch(() => {
           if (response.ok) throw Error('Gemini returned unreadable data during ' + name)
           return {}

@@ -200,11 +200,37 @@ async function quickGame(g, ask, report) {
     publish(g)
   }
 }
+// Independent clips can finish in any order. Only publish a chronological prefix
+// so a resume never mistakes a later rock for the first missing delivery.
+async function readClips(c, items, read, commit) {
+  const parallel =
+    c.source === 'youtube' && c.quality === 'Standard' && c.modelProfile === 'neon-astra'
+  const limit = parallel
+    ? Math.min(8, Math.max(1, Math.floor(+process.env.NEON_VIDEO_CONCURRENCY || 1)))
+    : 1
+  const results = []
+  let cursor = 0,
+    ready = 0,
+    failed = false
+  async function worker() {
+    while (!failed && cursor < items.length) {
+      const index = cursor++
+      try {
+        results[index] = await read(items[index], index)
+        while (!failed && Object.hasOwn(results, ready)) commit(results[ready++])
+      } catch (err) {
+        failed = true
+        throw err
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+}
 async function detect(c, e, ask, repair) {
   const all = []
-  const scan = async (start, end, fps, extra = '') => {
+  const scan = async ({ start, end, fps, extra = '' }) => {
     end = Math.min(c.end, end)
-    if (end - start < 8) return
+    if (end - start < 8) return []
     const { data } = await ask(
       'detect',
       detection,
@@ -216,29 +242,35 @@ async function detect(c, e, ask, repair) {
         extra,
       { start, end, fps },
     )
-    all.push(
-      ...data.throws
-        .filter(
-          (d) =>
-            d.at >= e.start &&
-            d.at < e.end &&
-            d.at >= start &&
-            d.far <= end &&
-            d.far - d.at >= 7 &&
-            d.far - d.at <= 20,
-        )
-        .map((d) => ({ ...d, edge: Math.min(d.at - start, end - d.far) })),
-    )
+    return data.throws
+      .filter(
+        (d) =>
+          d.at >= e.start &&
+          d.at < e.end &&
+          d.at >= start &&
+          d.far <= end &&
+          d.far - d.at >= 7 &&
+          d.far - d.at <= 20,
+      )
+      .map((d) => ({ ...d, edge: Math.min(d.at - start, end - d.far) }))
   }
+  const clips = []
+  const collect = (rows) => all.push(...rows)
   for (let start = e.start; start < e.end; start += 130) {
     const end = Math.min(c.end, e.end + 20, start + 160)
-    await scan(start, end, 0.35)
+    clips.push({ start, end, fps: 0.35 })
     if (end >= Math.min(c.end, e.end + 20)) break
   }
+  await readClips(c, clips, scan, collect)
   const rows = cluster(all)
   if (rows.length < 16 || repair) {
-    for (const p of gaps(e, rows))
-      await scan(p.start, p.end, 1, 'Look for missed boundaries, fast hits and stick throws.')
+    const extra = 'Look for missed boundaries, fast hits and stick throws.'
+    await readClips(
+      c,
+      gaps(e, rows).map((p) => ({ ...p, fps: 1, extra })),
+      scan,
+      collect,
+    )
   }
   return cluster(all)
 }
@@ -468,25 +500,34 @@ export async function analyze(g, ask, report, options = {}) {
     if (!aligned.length)
       throw Error('No verified deliveries in end ' + e.number + '. Check the range or repair the end.')
     const rows = quick ? aligned : []
-    if (!quick)
-      for (const s of aligned) {
+    if (!quick) {
+      const progress = () =>
         report(
           'Blind analysis',
-          'End ' + e.number + ' · Rock ' + s.rock,
+          'End ' + e.number + ' · Rock ' + aligned[rows.length].rock,
           0.04 + 0.88 * (p + rows.length / aligned.length / n),
         )
-        const old = e.shots.find((x) => x.at === s.at)
-        rows.push(
-          options.mode === 'grade' && old?.called && !options.broom
+      progress()
+      await readClips(
+        c,
+        aligned,
+        (s, i) => {
+          const old = e.shots.find((x) => x.at === s.at)
+          return options.mode === 'grade' && old?.called && !options.broom
             ? { ...old, rock: s.rock }
-            : await observe(c, e, s, rows.at(-1), ask, options.broom),
-        )
-        if (!options.mode && (!e.shots.length || rows.length > e.shots.length)) {
-          e.processing = true
-          e.shots = rows.slice()
-          publish(g)
-        }
-      }
+            : observe(c, e, s, aligned[i - 1], ask, options.broom)
+        },
+        (row) => {
+          rows.push(row)
+          if (!options.mode && (!e.shots.length || rows.length > e.shots.length)) {
+            e.processing = true
+            e.shots = rows.slice()
+            publish(g)
+          }
+          if (rows.length < aligned.length) progress()
+        },
+      )
+    }
     if (
       !quick &&
       !e.shift &&

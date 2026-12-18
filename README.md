@@ -65,6 +65,8 @@ The broom pass sees the score and slot. The execution and timing passes receive 
 
 Gemini rotates through configured models on temporary capacity errors. If necessary it makes one delayed retry after gateway or service failures, subject to the job limit. Completed calls remain cached by exact request. Resuming skips already graded Fast and Standard ends. Repair or a changed prompt can require new paid requests.
 
+Gemini 4 Neon uses medium reasoning and allows at least 16,384 output tokens because reasoning counts toward the response limit. For Standard YouTube analysis with Neon, `NEON_VIDEO_CONCURRENCY` sets how many independent clips the server can check at once (1 by default, up to 8). Requests start at least 2.1 seconds apart. The server saves deliveries in order and waits for the end before grading it. Higher concurrency can increase charges per minute and the number of requests already in flight when you cancel. Check your provider quotas before increasing it.
+
 ## Using Strategy
 
 Select a team in **Team focus**. Use the numbered arrow to cycle through its coaching points. Replay a call and compare the intended play, likely reply and acceptable miss before looking at the execution grade. **Copy call link** opens that game, end and rock for another signed-in member of the same deployment. Local edits stay on your device.

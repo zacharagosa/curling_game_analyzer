@@ -70,6 +70,8 @@ export function start(g, kind, options = {}, makeClient = client) {
             .replaceAll(process.env.OPENAI_API_KEY || '___unused___', '[redacted]')
             .replaceAll(process.env.GEMINI_API_KEY || '___unused___', '[redacted]')
             .slice(0, 500)
+      // Stop any sibling clip requests and pending rate-limit waits on failure.
+      control.abort()
     } finally {
       job.elapsed += (Date.now() - job.startedAt) / 1000
       active = null
