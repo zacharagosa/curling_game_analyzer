@@ -77,6 +77,18 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
   }, [game, edits, offline])
   const shots = g.ends.flatMap((e) => e.shots),
     s = shots[seq - 1] || shots[0]
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const call = url.searchParams.get('strategy')
+    if (offline || !call || url.searchParams.get('game') !== game.id) return
+    const target = shots.find((a) => a.rock && !a.provisional && a.end + '.' + a.rock === call)
+    if (target) {
+      setTab('Strategy')
+      select(target, false)
+    }
+    url.searchParams.delete('strategy')
+    window.history.replaceState(null, '', url)
+  }, [game.id])
   const cue = anchor ?? (!s ? g.config.start : null)
   const playback =
     cue == null
@@ -421,6 +433,7 @@ function Workspace({ auth, reload }) {
       requested.current = row.id
       ref.current = next
       if (url.searchParams.get('game') !== row.id) {
+        url.searchParams.delete('strategy')
         url.searchParams.set('game', row.id)
         window.history.replaceState(null, '', url)
       }

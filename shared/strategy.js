@@ -1,3 +1,4 @@
+import { priorForm, scenarios, shotPlan } from './coaching.js'
 import { teams, mean, sum, shotType as category } from './curling.js'
 export const ratings = ['Good', 'Defensible', 'Questionable', 'Poor']
 export const phase = (s) =>
@@ -13,29 +14,6 @@ export function situation(g, s) {
   const own = prior.filter((x) => x.player === s.player && x.grade != null)
   const form = (6 * 0.6 + sum(own.map((x) => x.grade / 100))) / (6 + own.length)
   const end = g.ends.find((e) => e.number === s.end)
-  const t = s.team === 'Red' ? 1 : -1
-  const ev =
-    end.outcomes && s.team
-      ? Object.fromEntries(
-          ['Draw', 'Hit', 'Guard'].map((option, i) => {
-            // Illustrative one-step branches, with costs for congested hits and protected buttons.
-            const success = Math.max(
-              0.12,
-              Math.min(
-                0.9,
-                form + [s.before?.guarded ? -0.12 : 0, s.before?.doubleRisk ? -0.12 : 0.03, 0.08][i],
-              ),
-            )
-            const made = [1, s.hammer ? 2 : 1, s.hammer ? 2 : 1][i] * t
-            const miss = [-1, -2, -1][i] * t
-            const red = success * end.outcomes[made] + (1 - success) * end.outcomes[miss]
-            return [
-              option,
-              { success, redPointsMade: made, redPointsMiss: miss, ownWin: t === 1 ? red : 1 - red },
-            ]
-          }),
-        )
-      : null
   return {
     seq: s.seq,
     rock: s.rock,
@@ -48,7 +26,10 @@ export function situation(g, s) {
     state: margin(s),
     form,
     priorShots: own.length,
-    ev,
+    team: s.team,
+    priorByType: priorForm(g, s),
+    tacticalOptions: shotPlan(g, end, s),
+    possibleEndScores: scenarios(g, end, s.team),
     history: prior.filter((x) => x.end === s.end).map((x) => x.team + ' ' + (x.actual || 'unknown')),
   }
 }

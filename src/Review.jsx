@@ -1,3 +1,4 @@
+import { Coaching } from './Coaching'
 import React, { useState, useEffect, useRef } from 'react'
 import { Info, Check, TriangleAlert, Sparkles, PlayCircle } from 'lucide-react'
 import { wp, pct, score, result, delta, split, Choose, Dot, cls, usePref } from './common'
@@ -298,7 +299,7 @@ function Card({ card: c, review: r }) {
     </div>
   )
 }
-function Strategy({ g, select, offline, locked, generate, job, jump }) {
+function Strategy({ g, s, select, offline, locked, generate, job, jump }) {
   const [risky, set] = useState(false),
     r = g.strategy
   return (
@@ -319,6 +320,7 @@ function Strategy({ g, select, offline, locked, generate, job, jump }) {
           ))}
         </div>
       )}
+      <Coaching g={g} s={s} select={select} offline={offline} />
       <div className="block">
         {!offline && !!g.summary.assigned && !r?.imported && (
           <button disabled={locked || !g.summary.total} className="primary" onClick={generate}>
@@ -374,42 +376,48 @@ function Strategy({ g, select, offline, locked, generate, job, jump }) {
               </details>
             </div>
           )}
-          <div className="strategy-cards">
-            {r.cards.map((c) => (
-              <Card key={c.team} card={c} review={r[c.team]} />
-            ))}
-          </div>
-          <div className="block">
-            <h3>{r.imported ? 'Key calls & Red WP' : 'End plans & Red WP'}</h3>
-            {r.ends.map((x) => {
-              const e = g.ends.find((e) => e.number === x.number)
-              return (
-                <details key={x.number}>
-                  <summary>
-                    End {x.number} · {score(e.entering)} · {result(e.points)}
-                  </summary>
-                  <p>{x.chronology}</p>
-                  {teams
-                    .filter((t) => x[t])
-                    .map((t) => (
-                      <p key={t}>
-                        <Dot team={t} />
-                        {x[t]}
-                      </p>
-                    ))}
-                  {e.outcomes && (
-                    <div className="grid2">
-                      {Object.entries(e.outcomes).map(([k, v]) => (
-                        <span key={k} className={+k === e.points ? 'selected' : ''}>
-                          {result(+k)} · {wp(v)}
-                        </span>
+          <details className="report-detail">
+            <summary>Team grades &amp; call breakdown</summary>
+            <div className="strategy-cards">
+              {r.cards.map((c) => (
+                <Card key={c.team} card={c} review={r[c.team]} />
+              ))}
+            </div>
+          </details>
+          <details className="report-detail">
+            <summary>End-by-end review</summary>
+            <div className="block">
+              <h3>{r.imported ? 'Key calls & Red WP' : 'End plans & Red WP'}</h3>
+              {r.ends.map((x) => {
+                const e = g.ends.find((e) => e.number === x.number)
+                return (
+                  <details key={x.number}>
+                    <summary>
+                      End {x.number} · {score(e.entering)} · {result(e.points)}
+                    </summary>
+                    <p>{x.chronology}</p>
+                    {teams
+                      .filter((t) => x[t])
+                      .map((t) => (
+                        <p key={t}>
+                          <Dot team={t} />
+                          {x[t]}
+                        </p>
                       ))}
-                    </div>
-                  )}
-                </details>
-              )
-            })}
-          </div>
+                    {e.outcomes && (
+                      <div className="grid2">
+                        {Object.entries(e.outcomes).map(([k, v]) => (
+                          <span key={k} className={+k === e.points ? 'selected' : ''}>
+                            {result(+k)} · {wp(v)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </details>
+                )
+              })}
+            </div>
+          </details>
           <div className="spread block">
             <h3>Decisions</h3>
             <label>
@@ -439,14 +447,6 @@ function Strategy({ g, select, offline, locked, generate, job, jump }) {
                   <p>{d.reason}</p>
                   {d.miss && <p>Miss plan · {d.miss}</p>}
                   {d.alternative && <p>Alternative · {d.alternative}</p>}
-                  {d.ev && (
-                    <small>
-                      Illustrative win estimates ·{' '}
-                      {Object.entries(d.ev)
-                        .map(([k, v]) => k + ' ' + wp(v.ownWin))
-                        .join(' · ')}
-                    </small>
-                  )}
                 </article>
               )
             })}
@@ -527,7 +527,7 @@ export function Sidebar({ g, s, select, tab, switchTab, low, toggle, fix, ...pro
           }}
         />
       ) : tab === 'Strategy' ? (
-        <Strategy g={g} select={select} {...props} />
+        <Strategy g={g} s={s} select={select} {...props} />
       ) : (
         <>
           {tab === 'Shots' ? (

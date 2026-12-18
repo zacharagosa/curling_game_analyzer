@@ -1640,3 +1640,164 @@ button.point:focus-visible {
   letter-spacing: 0.09em;
   color: var(--muted);
 }
+
+/* Strategy workspace */
+.coach h3,
+.score-context,
+.score-context b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.coach h3 svg,
+.coach .icon {
+  color: var(--blue);
+}
+.coach h3 svg {
+  width: 18px;
+}
+.coach select,
+.coach button {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.coach select {
+  max-width: 100%;
+}
+.coach .choices button {
+  gap: 5px;
+  padding: 5px 10px;
+}
+.coach-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 5px 0;
+}
+.coach-stats div {
+  text-align: center;
+  display: grid;
+  gap: 3px;
+}
+.coach-stats div + div {
+  border-left: 1px solid var(--line);
+}
+.coach-stats strong {
+  font-size: 18px;
+  letter-spacing: -0.04em;
+}
+.coach-stats small,
+.score-context {
+  color: var(--muted);
+  font-size: 12px;
+}
+.takeaway {
+  display: grid;
+  gap: 8px;
+  background: #f0f6ff;
+  border-radius: 12px;
+  padding: 13px;
+  border: 1px solid #dbe8ff;
+}
+.takeaway button {
+  padding: 5px 7px;
+  gap: 5px;
+  color: var(--blue);
+  border-color: #cddffa;
+}
+.takeaway button svg {
+  width: 15px;
+  height: 15px;
+}
+.takeaway button[aria-pressed='true'] {
+  background: var(--blue);
+  color: white;
+}
+.takeaway summary {
+  color: #214789;
+}
+.coach details {
+  padding-top: 9px;
+}
+.score-context {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.score-context b {
+  color: #112342;
+}
+.call-plan {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0;
+}
+.call-plan > div {
+  display: grid;
+  grid-template-columns: 68px 1fr;
+  gap: 8px;
+}
+.call-plan > div > b {
+  font-size: 12px;
+  color: var(--blue);
+  line-height: 1.62;
+}
+.coach-verdict {
+  display: grid;
+  gap: 6px;
+  background: #f6f8fb;
+  border-radius: 10px;
+  padding: 12px;
+}
+.coach-verdict small {
+  color: var(--muted);
+}
+.lab-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 12px 0;
+}
+.lab-fields label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.lab-fields select {
+  color: #112342;
+}
+.score-lab td,
+.score-lab th {
+  white-space: normal;
+  padding: 6px 2px;
+}
+.score-lab small {
+  display: block;
+  margin-top: 8px;
+  line-height: 1.5;
+}
+.strategy-sources a {
+  white-space: normal;
+}
+.report-detail {
+  padding: 0;
+}
+.report-detail > summary {
+  padding: 14px;
+}
+@container (max-width:380px) {
+  .coach .coach-stats small {
+    font-size: 10px;
+  }
+  .coach h3 {
+    font-size: 15px;
+  }
+  .coach .row {
+    gap: 4px;
+  }
+  .tactics .spread > .row {
+    flex-wrap: wrap;
+  }
+  .score-lab table {
+    font-size: 11px;
+  }
+}

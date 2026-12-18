@@ -385,7 +385,7 @@ export function csv(g) {
 export function shotType(s) {
   const name = s.called || s.actual || ''
   if (/hit|peel|take.?out|run.?back|raise|double/i.test(name)) return 'Hit'
+  if (/draw|freeze|tap|come[ -]?around/i.test(name)) return 'Draw'
   if (/guard/i.test(name)) return 'Guard'
-  if (/draw|freeze|tap/i.test(name)) return 'Draw'
   return 'Other'
 }
