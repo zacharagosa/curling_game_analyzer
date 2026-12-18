@@ -20,7 +20,7 @@ import { Login, Members } from './Login'
 import { Analyze, Job, Fix } from './Forms'
 import { Player, Detail } from './Player'
 import { Chart, Sidebar } from './Review'
-import { teams, csv, editedGame, videoId } from '../shared/curling'
+import { teams, csv, editedGame, videoId, time } from '../shared/curling'
 
 function download(name, body, type) {
   const a = document.createElement('a')
@@ -28,6 +28,55 @@ function download(name, body, type) {
   a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+}
+function FilmReview({ game: g }) {
+  const review = g.filmReview
+  const videoLink = (at) =>
+    'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + Math.floor(at) + 's'
+  return (
+    <section className="panel film-review">
+      <div className="spread wrap">
+        <h2>Video review</h2>
+        <span className="chip">
+          {review.status} {review.edited && '· Edited'}
+        </span>
+      </div>
+      <p>{review.summary}</p>
+      <div className="notice">{review.caveat}</div>
+      <h3>Moments to review</h3>
+      {review.notes.map((note, i) => (
+        <div className="film-note" key={i}>
+          <a href={videoLink(note.at)} target="_blank" rel="noreferrer">
+            {time(note.at)} ↗
+          </a>
+          <p>{note.text}</p>
+        </div>
+      ))}
+      <details>
+        <summary>Video coverage · {g.sections.length} clips</summary>
+        <p>
+          These are provisional readings from overlapping clips. A changed or reset graphic can be
+          misleading.
+        </p>
+        {g.sections.map((s, i) => (
+          <div className="film-note" key={i}>
+            <a href={videoLink(s.start)} target="_blank" rel="noreferrer">
+              {time(s.start)} ↗
+            </a>
+            <p>
+              {s.scoreboardAtStart} → {s.scoreboardAtEnd}
+            </p>
+          </div>
+        ))}
+      </details>
+      {!g.ends.length && (
+        <p>
+          Player grades are unavailable. No end had 16 consistent deliveries with clear timing,
+          direction and stone colors.
+        </p>
+      )}
+    </section>
+  )
 }
 function Review({ game, offline, user, locked, action, job, revision, notify }) {
   const [tab, setTab] = usePref('tab', 'Shots'),
@@ -85,37 +134,39 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
             {new Date(g.config.date || g.created).toLocaleDateString()} · {g.config.quality}
           </p>
         </div>
-        <div className="row wrap">
-          <div className="score">
-            {summary.score ? (
-              <>
-                <Dot team="Red" />
-                {summary.score[0]} – {summary.score[1]}
-                <Dot team="Yellow" />
-              </>
-            ) : (
-              'No scoreboard'
-            )}
-            {summary.conceded && ' · ' + summary.conceded + ' conceded'}
+        {!!shots.length && (
+          <div className="row wrap">
+            <div className="score">
+              {summary.score ? (
+                <>
+                  <Dot team="Red" />
+                  {summary.score[0]} – {summary.score[1]}
+                  <Dot team="Yellow" />
+                </>
+              ) : (
+                'No scoreboard'
+              )}
+              {summary.conceded && ' · ' + summary.conceded + ' conceded'}
+            </div>
+            {teams.map((t) => (
+              <span key={t} className="chip">
+                <Dot team={t} />
+                {t} {pct(summary.shooting[t])}
+              </span>
+            ))}
+            <button aria-pressed={low} onClick={toggle}>
+              Low conf · {summary.confidence.Low}
+            </button>
           </div>
-          {teams.map((t) => (
-            <span key={t} className="chip">
-              <Dot team={t} />
-              {t} {pct(summary.shooting[t])}
-            </span>
-          ))}
-          <button aria-pressed={low} onClick={toggle}>
-            Low conf · {summary.confidence.Low}
-          </button>
-        </div>
+        )}
       </section>
       <div className="row wrap tools">
-        {summary.graded < g.config.ends * 16 && !summary.conceded && (
+        {!!shots.length && summary.graded < g.config.ends * 16 && !summary.conceded && (
           <span className="chip warning">
             Partial dataset · {summary.graded}/{g.config.ends * 16}
           </span>
         )}
-        {!offline && (
+        {!!shots.length && !offline && (
           <>
             <CopyButton value={JSON.stringify(edits, null, 2)}>Copy edits</CopyButton>
             <button
@@ -127,15 +178,27 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
             </button>
           </>
         )}
-        <button onClick={() => download(g.id + '.csv', csv(g), 'text/csv')}>
-          <Download />
-          Export CSV
-        </button>
+        {!!shots.length && (
+          <button onClick={() => download(g.id + '.csv', csv(g), 'text/csv')}>
+            <Download />
+            Export CSV
+          </button>
+        )}
+        {g.config.source === 'youtube' && (
+          <a
+            href={'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + g.config.start + 's'}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Watch {time(g.config.start)} – {time(g.config.end)} ↗
+          </a>
+        )}
         <button onClick={() => download(g.id + '.json', JSON.stringify(g), 'application/json')}>
           <FileJson />
           Save JSON
         </button>
       </div>
+      {g.filmReview && <FilmReview game={g} />}
       {!!g.ends.length && (
         <details className="scorecard panel">
           <summary>
@@ -194,11 +257,15 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
         </details>
       )}
       {shots.length > 0 && <Chart g={g} s={s} select={select} />}
-      {!shots.length ? (
+      {!shots.length && g.filmReview ? null : !shots.length ? (
         <section className="panel empty">
           <Film />
           <h2>No graded deliveries yet</h2>
-          <p>Shots appear here as each end is published.</p>
+          <p>
+            {g.config.quality === 'Quick'
+              ? 'The video review appears after all clips have been checked.'
+              : 'Shots appear here as each end is published.'}
+          </p>
           {!offline && !!g.ends.length && (
             <button disabled={locked} onClick={() => setFix(g.ends[0].number)}>
               Fix end

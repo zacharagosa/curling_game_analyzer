@@ -1,4 +1,4 @@
-import { list, saveJob, check, publish } from './store.js'
+import { list, saveJob, check, publish, load } from './store.js'
 import { client } from './openai.js'
 import { analyze, strategy } from './pipeline.js'
 export let active = null
@@ -18,6 +18,7 @@ export function start(g, kind, options = {}, makeClient = client) {
   idle()
   const control = new AbortController(),
     signal = control.signal
+  const previous = options.requestLimit ? load(g.id).job : null
   const job = {
     kind,
     options,
@@ -25,8 +26,8 @@ export function start(g, kind, options = {}, makeClient = client) {
     progress: 0,
     stage: 'Queued',
     message: 'Starting',
-    log: [],
-    stats: { calls: 0, hits: 0, tokens: 0 },
+    log: previous?.log || [],
+    stats: { calls: 0, hits: 0, tokens: 0, ...previous?.stats, limit: options.requestLimit },
   }
   active = { id: g.id, kind, control }
   const save = () => saveJob(g.id, job)
@@ -50,13 +51,21 @@ export function start(g, kind, options = {}, makeClient = client) {
       if (kind === 'strategy') await strategy(g, ask, report, job.stats)
       else await analyze(g, ask, report, options)
       signal.throwIfAborted()
-      Object.assign(job, { status: 'completed', progress: 1, message: 'Ready for review' })
+      Object.assign(job, {
+        status: 'completed',
+        progress: 1,
+        message:
+          g.filmReview && !g.ends.length
+            ? 'Video review ready. No complete end passed delivery checks.'
+            : 'Ready for review',
+      })
     } catch (err) {
       job.status = signal.aborted ? 'cancelled' : 'failed'
       job.message = signal.aborted
         ? 'Cancelled. Completed calls are saved.'
         : String(err.message)
             .replaceAll(process.env.OPENAI_API_KEY || '___unused___', '[redacted]')
+            .replaceAll(process.env.GEMINI_API_KEY || '___unused___', '[redacted]')
             .slice(0, 500)
     } finally {
       active = null

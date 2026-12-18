@@ -1,6 +1,8 @@
+import { countRequest, recordUsage } from './usage.js'
 import { z } from 'zod'
 import { setTimeout as pause } from 'node:timers/promises'
 import { db, digest, movie } from './store.js'
+import { videoClient } from './gemini.js'
 import { frames } from './media.js'
 
 export const models = (process.env.OPENAI_MODELS || 'gpt-5.4,gpt-5.4-mini,gpt-5-mini')
@@ -8,10 +10,12 @@ export const models = (process.env.OPENAI_MODELS || 'gpt-5.4,gpt-5.4-mini,gpt-5-
   .map((x) => x.trim())
   .filter(Boolean)
 export function client(g, signal, log, stats) {
-  const fast = g.config.quality === 'Fast'
+  const watch = g.config.source === 'youtube' ? videoClient(g, signal, log, stats) : null
+  const fast = g.config.quality !== 'Standard'
   const order = fast ? [...models.slice(1), models[0]] : models
   let last = 0
   return async function ask(name, schema, prompt, clip = null, exclude = [], budget = 8192) {
+    if (clip && watch) return watch(name, schema, prompt, clip, budget)
     const json = z.toJSONSchema(schema, { target: 'draft-7' })
     delete json.$schema
     const key = digest(JSON.stringify([name, json, prompt, clip, order, exclude]))
@@ -49,7 +53,7 @@ export function client(g, signal, log, stats) {
         }
         if (/^gpt-5|^o\d/.test(model)) body.reasoning = { effort: 'low' }
         else body.temperature = 0
-        stats.calls++
+        countRequest(stats)
         log(
           name +
             ' · ' +
@@ -85,7 +89,7 @@ export function client(g, signal, log, stats) {
             break
           throw failure
         }
-        stats.tokens += data.usage?.total_tokens || 0
+        recordUsage(stats, model, data.usage?.total_tokens, data.usage?.input_tokens)
         if (data.incomplete_details?.reason === 'max_output_tokens') {
           failure = Error('Output truncated during ' + name)
           continue

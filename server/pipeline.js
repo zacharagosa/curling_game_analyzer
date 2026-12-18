@@ -1,7 +1,8 @@
 import { z } from 'zod'
-import { align, cluster, recalculate, slotTeam, mean, teams } from '../shared/curling.js'
+import { align, cluster, recalculate, slotTeam, mean, teams, quickLimit } from '../shared/curling.js'
 import { metrics, situation, ratings } from '../shared/strategy.js'
 import { publish } from './store.js'
+import { scanSegment, reviewSections, verifiedEnds } from './segments.js'
 
 const text = z.string(),
   num = z.number(),
@@ -77,9 +78,10 @@ export function median(xs) {
 }
 async function scoutGame(c, ask) {
   const found = []
-  for (let start = c.start; start < c.end; start += 1170) {
+  const windowSeconds = 1200
+  for (let start = c.start; start < c.end; start += windowSeconds - 30) {
     if (c.end - start < 12 && found.length) break
-    const end = Math.min(start + 1200, c.end)
+    const end = Math.min(start + windowSeconds, c.end)
     const { data } = await ask(
       'scout',
       scout,
@@ -113,9 +115,41 @@ async function scoutGame(c, ask) {
           })
       } else found.push(row)
     }
+    if (end === c.end) break
   }
   if (!found.length) throw Error('No ends detected. Check the recording, sheet and selected times.')
   return found.slice(0, c.ends).map((e, i) => ({ ...e, number: i + 1 }))
+}
+// Segment the stream in advance so a poor boundary estimate cannot skip the rest of the draw.
+async function quickGame(g, ask, report) {
+  const c = g.config
+  g.sections ??= []
+  if (!g.scout) {
+    const span = c.end - c.start
+    // Reserve at least one request for the review and one per scheduled end for grades.
+    const step = Math.max(930, Math.ceil(span / (quickLimit - 1 - c.ends)))
+    for (let start = c.start; start < c.end; start += step) {
+      const end = Math.min(c.end, start + step + 30)
+      report(
+        'Reviewing video',
+        'Checking deliveries and scoreboard ' + start + '–' + end + 's',
+        (0.75 * (start - c.start)) / span,
+      )
+      if (!g.sections.some((s) => s.start === start && s.end === end)) {
+        g.sections.push(await scanSegment(ask, c, start, end))
+        publish(g)
+      }
+      if (end === c.end) break
+    }
+    g.ends = verifiedEnds(g.sections, c)
+    g.scout = g.ends.map(({ shots, detections, ...end }) => end)
+    publish(g)
+  }
+  if (!g.filmReview) {
+    report('Strategy review', 'Checking score changes and coaching notes', 0.76)
+    g.filmReview = await reviewSections(g, ask)
+    publish(g)
+  }
 }
 async function detect(c, e, ask, repair) {
   const fast = c.quality === 'Fast',
@@ -302,39 +336,50 @@ function applyGrade(s, v) {
 }
 export async function analyze(g, ask, report, options = {}) {
   const c = g.config
-  report('Game scout', 'Finding end boundaries and score changes', 0.01)
+  const quick = c.quality === 'Quick'
+  if (quick) await quickGame(g, ask, report)
+  else report('Game scout', 'Finding end boundaries and score changes', 0.01)
   if (!g.scout) {
     g.scout = await scoutGame(c, ask)
     g.ends = g.scout.map((e) => ({ ...e, shots: [] }))
     publish(g)
   }
   const n = g.ends.length
-  for (const e of g.ends) {
+  for (const [index, e] of g.ends.entries()) {
     if (options.ends?.length && !options.ends.includes(e.number)) continue
-    const p = (e.number - 1) / n
-    report('Shot detection', 'End ' + e.number, p * 0.88 + 0.03)
+    const p = index / n
+    if (!quick) report('Shot detection', 'End ' + e.number, p * 0.88 + 0.03)
     const repair = options.mode === 'align'
-    if (!e.detections || repair) e.detections = await detect(c, e, ask, repair)
+    if (!quick && (!e.detections || repair)) {
+      e.detections = await detect(c, e, ask, repair)
+    }
+    if (quick && e.hammer === e.detections[0].color)
+      throw Error('Check hammer and stone colors for end ' + e.number + '.')
     const aligned = align(e.detections, e.hammer, e.shift || 0)
     if (!aligned.length)
       throw Error('No verified deliveries in end ' + e.number + '. Check the range or repair the end.')
-    const rows = []
-    for (const s of aligned) {
-      report(
-        'Blind analysis',
-        'End ' + e.number + ' · Rock ' + s.rock,
-        0.04 + 0.88 * (p + rows.length / aligned.length / n),
-      )
-      const old = e.shots.find((x) => x.at === s.at)
-      rows.push(
-        options.mode === 'grade' && old && !options.broom
-          ? { ...old, ...s }
-          : await observe(c, e, s, rows.at(-1), ask, options.broom),
-      )
-    }
+    const rows = quick ? aligned : []
+    if (!quick)
+      for (const s of aligned) {
+        report(
+          'Blind analysis',
+          'End ' + e.number + ' · Rock ' + s.rock,
+          0.04 + 0.88 * (p + rows.length / aligned.length / n),
+        )
+        const old = e.shots.find((x) => x.at === s.at)
+        rows.push(
+          options.mode === 'grade' && old && !options.broom
+            ? { ...old, ...s }
+            : await observe(c, e, s, rows.at(-1), ask, options.broom),
+        )
+      }
     e.shots = rows
     recalculate(g)
-    report('Execution grading', 'End ' + e.number, 0.04 + 0.88 * (p + 0.95 / n))
+    report(
+      'Execution grading',
+      'End ' + e.number,
+      quick ? 0.8 + 0.18 * p : 0.04 + 0.88 * (p + 0.95 / n),
+    )
     const { data, model } = await ask(
       'grade',
       grading,

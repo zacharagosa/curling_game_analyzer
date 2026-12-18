@@ -17,15 +17,16 @@ const g = createGame({ ...game.config, title: game.title }, admin)
 g.ends = game.ends
 publish(g)
 writeFileSync(movie(g.config.upload), 'fake movie bytes')
-const server = spawn(process.execPath, ['server/index.js'], {
+const server = spawn(process.execPath, ['--import', './tests/providers.js', 'server/index.js'], {
   env: {
     ...process.env,
     NODE_ENV: 'test',
     PORT: '0',
     APP_ORIGIN: '',
     HOST: '127.0.0.1',
-    OPENAI_API_KEY: '',
-    YOUTUBE_API_KEY: '',
+    OPENAI_API_KEY: 'test-only',
+    GEMINI_API_KEY: 'test-only',
+    YOUTUBE_API_KEY: 'test-only',
     RENDER_EXTERNAL_HOSTNAME: '',
     SECURE_COOKIE: '',
   },
@@ -82,16 +83,57 @@ try {
   await button('Analyze game').click()
   await page.locator('[placeholder="Paste a YouTube link"]').fill('https://youtu.be/abcdefghijk')
   await page.keyboard.press('Enter')
-  await page.getByText(/needs YOUTUBE_API_KEY/).waitFor()
+  await page.getByText(/No public YouTube video found/).waitFor()
   await page.keyboard.press('Escape')
+  await button('Analyze game').click()
+  await button('Upload MP4').click()
+  await page.getByText(/Choose a matching MP4/).waitFor()
+  assert.ok(await button('Start analysis').isDisabled())
+  await button('YouTube link').click()
+  await page.getByPlaceholder('Paste a YouTube link').fill('https://youtu.be/12345678901?t=11312')
+  await button('Inspect').click()
+  await button('2:24:34 Second draw').click()
+  const createResponse = page.waitForResponse(
+    (r) => r.url() === base + '/api/games' && r.request().method() === 'POST',
+  )
+  await button('Start analysis').click()
+  const created = await createResponse
+  assert.equal(created.status(), 200)
+  const saved = 'games/' + (await created.json()).id
+  await page.getByText('Mixed timing evidence').waitFor()
+  const savedReview = await (await api(saved)).json()
+  assert.equal(savedReview.job.status, 'completed')
+  assert.equal(savedReview.job.stats.calls, 2)
+  assert.equal(savedReview.job.stats.limit, 24)
+  assert.deepEqual(
+    savedReview.job.stats.byModel.map((m) => [m.input, m.output]),
+    [
+      [80, 20],
+      [25, 5],
+    ],
+  )
+  assert.equal(savedReview.game.title, 'Second draw')
+  const submitted = savedReview.game.config
+  assert.equal(submitted.start, 8674)
+  assert.equal(submitted.end, 9274)
+  assert.equal(submitted.quality, 'Quick')
+  assert.equal(submitted.source, 'youtube')
+  assert.equal(submitted.upload, undefined)
+  assert.equal((await api(saved + '/movie')).status(), 404)
+  assert.equal(
+    await page.locator('.film-note a').first().getAttribute('href'),
+    'https://www.youtube.com/watch?v=12345678901&t=8674s',
+  )
+  assert.equal(await button('Export CSV').count(), 0)
+  assert.equal((await api(saved, { method: 'DELETE', headers })).status(), 200)
+  await button('Refresh').click()
+  await page.locator('.shot').first().waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
-  await page
-    .locator('[type=file]')
-    .setInputFiles({
-      name: 'review.json',
-      mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(game)),
-    })
+  await page.locator('[type=file]').setInputFiles({
+    name: 'review.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(game)),
+  })
   await page.getByText(/View only/).waitFor()
   assert.equal(await button('Mark reviewed').count(), 0)
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))

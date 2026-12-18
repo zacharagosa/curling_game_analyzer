@@ -12,6 +12,8 @@ services:
       mountPath: /var/lib/endwise
       sizeGB: 50
     envVars:
+      - key: GEMINI_API_KEY
+        sync: false
       - key: OPENAI_API_KEY
         sync: false
       - key: YOUTUBE_API_KEY

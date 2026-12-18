@@ -1,3 +1,4 @@
+export const quickLimit = 24
 export const teams = ['Red', 'Yellow'],
   roles = ['Lead', 'Second', 'Vice', 'Skip']
 export const other = (t) => (t === 'Red' ? 'Yellow' : t === 'Yellow' ? 'Red' : null)
@@ -154,7 +155,13 @@ export function recalculate(game) {
     seq = 0,
     adjust = 0
   const shots = []
+  let priorEnd = 0
   for (const e of game.ends) {
+    if (e.number !== priorEnd + 1) {
+      score = null
+      hammer = null
+    }
+    priorEnd = e.number
     if (e.hammerOverride) hammer = e.hammerOverride
     else hammer ||= e.observedHammer
     e.hammer = hammer || null
@@ -227,7 +234,11 @@ export function recalculate(game) {
   const first = game.ends[0]?.startWP,
     end = game.ends.at(-1),
     final = end?.endWP
-  game.method = method
+  game.method =
+    method +
+    (game.config.quality === 'Quick'
+      ? ' Quick uses overlapping clips. Timings are approximate. Calls and execution are observed together.'
+      : '')
   game.sanity = {
     first,
     final,
@@ -238,7 +249,7 @@ export function recalculate(game) {
         : null,
   }
   game.summary = {
-    score,
+    score: game.ends.length ? score : null,
     conceded: end?.conceded,
     winner: end?.conceded
       ? other(end.conceded)

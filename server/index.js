@@ -22,7 +22,7 @@ import {
 } from './store.js'
 import { inspect, probe } from './media.js'
 import { start, cancel, idle, recover, active } from './jobs.js'
-import { teams, videoId } from '../shared/curling.js'
+import { teams, videoId, quickLimit } from '../shared/curling.js'
 
 const prod = process.env.NODE_ENV === 'production'
 const secure = prod || process.env.SECURE_COOKIE === '1'
@@ -37,7 +37,8 @@ if (prod && (!origin.startsWith('https://') || new URL(origin).origin !== origin
 const team = z.enum(teams)
 const cfg = z.object({
   video: z.string().transform(videoId),
-  upload: z.uuid(),
+  source: z.enum(['youtube', 'mp4']).default('mp4'),
+  upload: z.uuid().optional(),
   title: z.string().max(150),
   red: z.string().max(80),
   yellow: z.string().max(80),
@@ -46,7 +47,7 @@ const cfg = z.object({
   start: z.int().min(0),
   end: z.int().positive().nullable(),
   hammer: team.nullable(),
-  quality: z.enum(['Fast', 'Standard']),
+  quality: z.enum(['Quick', 'Fast', 'Standard']),
   date: z.string().max(40).optional(),
 })
 const limits = new Map()
@@ -157,6 +158,7 @@ const server = http.createServer(async (req, res) => {
       return send({
         user,
         analysis: !!process.env.OPENAI_API_KEY,
+        youtubeAnalysis: !!process.env.GEMINI_API_KEY,
         inspect: !!process.env.YOUTUBE_API_KEY,
         maxBytes,
       })
@@ -193,11 +195,10 @@ const server = http.createServer(async (req, res) => {
       check(Number.isSafeInteger(size) && size > 0 && size <= maxBytes, 'Invalid file size.')
       cleanup()
       const reserved = db.prepare('SELECT sum(size) AS used FROM uploads').get().used || 0
-      const used = list().reduce(
-        (a, r) =>
-          a + (statSync(movie(load(r.id).game.config.upload), { throwIfNoEntry: false })?.size || 0),
-        0,
-      )
+      const used = list().reduce((a, r) => {
+        const upload = load(r.id).game.config.upload
+        return a + (upload ? statSync(movie(upload), { throwIfNoEntry: false })?.size || 0 : 0)
+      }, 0)
       check(
         used + reserved + size <= maxClub,
         'Club storage limit reached. Ask an admin to free space.',
@@ -232,6 +233,24 @@ const server = http.createServer(async (req, res) => {
       const c = cfg.parse(await json())
       idle()
       check(process.env.OPENAI_API_KEY, 'The server needs OPENAI_API_KEY.', 503)
+      if (c.source === 'youtube') {
+        check(!c.upload, 'Select either YouTube or an MP4.')
+        check(process.env.GEMINI_API_KEY, 'YouTube analysis needs GEMINI_API_KEY.', 503)
+        const info = await inspect(c.video)
+        c.end ??= info.duration
+        check(
+          c.end <= info.duration && c.end - c.start > 20 && c.end - c.start <= 21600,
+          'Select between 21 seconds and six hours within this video.',
+        )
+        c.date = info.date
+        c.title ||= info.chapters.find((ch) => ch.start === c.start)?.name || info.title
+        idle()
+        const g = createGame(c, user.email)
+        start(g, 'analysis', c.quality === 'Quick' ? { requestLimit: quickLimit } : {})
+        return send({ id: g.id })
+      }
+      check(c.upload, 'Upload the complete MP4 first.')
+      check(c.quality !== 'Quick', 'Quick analysis requires a public YouTube video.')
       const u = db.prepare('SELECT * FROM uploads WHERE id=? AND owner=?').get(c.upload, user.email)
       check(
         u && statSync(movie(u.id), { throwIfNoEntry: false })?.size === u.size,
@@ -254,7 +273,10 @@ const server = http.createServer(async (req, res) => {
     const [, id, action] = match
     const { game: g, owner, job, csv, revision } = load(id)
     if (method === 'GET') {
-      if (action === 'movie') return sendFile(res, movie(g.config.upload), req.headers.range)
+      if (action === 'movie') {
+        check(g.config.upload, 'This game uses YouTube playback.', 404)
+        return sendFile(res, movie(g.config.upload), req.headers.range)
+      }
       if (action === 'csv') {
         res.setHeader('Content-Type', 'text/csv')
         return res.end(csv)
@@ -270,7 +292,7 @@ const server = http.createServer(async (req, res) => {
     if (method === 'DELETE' && !action) {
       check(user.admin || owner === user.email, 'Only the uploader or admin can delete this game.', 403)
       db.prepare('DELETE FROM games WHERE id=?').run(id)
-      rmSync(movie(g.config.upload), { force: true })
+      if (g.config.upload) rmSync(movie(g.config.upload), { force: true })
       return send()
     }
     check(post, 'Method not allowed.', 405)
@@ -316,6 +338,10 @@ const server = http.createServer(async (req, res) => {
       check(g.summary.total, 'Analyze deliveries first.')
       start(g, 'strategy')
     } else if (action === 'repair') {
+      check(
+        g.config.quality !== 'Quick',
+        'Quick reviews can be corrected manually. Use Fast for per-shot repairs.',
+      )
       const options = z
         .object({
           mode: z.enum(['align', 'grade']),

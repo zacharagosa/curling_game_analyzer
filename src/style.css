@@ -1094,3 +1094,40 @@ td:first-child {
     font-size: 24px;
   }
 }
+.film-review {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 18px;
+  padding: clamp(18px, 3vw, 32px);
+}
+.film-review p {
+  max-width: 92ch;
+}
+.film-review > p:first-of-type {
+  font-size: 16px;
+  color: #112342;
+}
+.film-review .notice {
+  margin: 0;
+  line-height: 1.55;
+}
+.film-note {
+  display: grid;
+  grid-template-columns: 100px minmax(0,1fr);
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.film-note a {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+.film-review details > * {
+  margin-bottom: 10px;
+}
+@media (max-width: 580px) {
+  .film-note {
+    grid-template-columns: minmax(0,1fr);
+    gap: 4px;
+  }
+}

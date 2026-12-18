@@ -174,7 +174,7 @@ export function Player({ s, g, step, offline }) {
             <a href={s.url} target="_blank" rel="noreferrer">
               Open on YouTube <ExternalLink />
             </a>
-            {!local && !offline && (
+            {!local && !offline && g.config.upload && (
               <button
                 onClick={() => {
                   useLocal(true)
@@ -252,7 +252,7 @@ export function Player({ s, g, step, offline }) {
           </label>
         </div>
         {!corner && view !== views[0] && <small>Direction unknown. Showing all cameras.</small>}
-        {!offline && (
+        {!offline && g.config.upload && (
           <button
             className="link"
             onClick={() => {

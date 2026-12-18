@@ -1,9 +1,10 @@
 import React, { useState, useRef } from 'react'
 import { Video, ArrowRight, Search, ChevronDown, RefreshCw, Info } from 'lucide-react'
 import { Modal, api, Choose, Dot, ErrorLine, result } from './common'
-import { videoId, time, seconds, teams } from '../shared/curling'
+import { videoId, time, seconds, teams, quickLimit } from '../shared/curling'
 export function Analyze({ close, auth, created }) {
-  const [quality, qualitySet] = useState('Standard'),
+  const [source, setSource] = useState('YouTube link'),
+    [quality, qualitySet] = useState('Quick'),
     [info, inspectSet] = useState(null),
     [start, startSet] = useState('0:00:00'),
     [end, endSet] = useState(''),
@@ -12,6 +13,16 @@ export function Analyze({ close, auth, created }) {
     [video, videoSet] = useState(''),
     [file, fileSet] = useState(null)
   const upload = useRef({})
+  const youtube = source === 'YouTube link'
+  const missing = !auth.analysis
+    ? 'Set OPENAI_API_KEY for grading.'
+    : youtube && !auth.youtubeAnalysis
+      ? 'Set GEMINI_API_KEY for YouTube footage or select Upload MP4.'
+      : youtube && !auth.inspect
+        ? 'Set YOUTUBE_API_KEY to check the public video.'
+        : !youtube && !file
+          ? 'Choose a matching MP4 to enable Start analysis.'
+          : ''
   async function inspect() {
     try {
       fail('')
@@ -43,6 +54,12 @@ export function Analyze({ close, auth, created }) {
       }
       if (config.end != null && config.end - config.start <= 20)
         throw Error('End must be more than 20 seconds after Start.')
+      if (youtube) {
+        set('Checking YouTube…')
+        const { id } = await api('games', 'POST', { ...config, source: 'youtube' })
+        created(id)
+        return
+      }
       if (file.size > auth.maxBytes)
         throw Error('Maximum recording size is ' + auth.maxBytes / 1024 ** 3 + ' GB.')
       set('Preparing…')
@@ -73,6 +90,20 @@ export function Analyze({ close, auth, created }) {
     <Modal title="Analyze game" close={() => !busy && close()}>
       <form onSubmit={submit}>
         <fieldset disabled={!!busy}>
+          <div className="spread wrap">
+            <strong>Video source</strong>
+            <Choose
+              items={['YouTube link', 'Upload MP4']}
+              value={source}
+              set={(v) => {
+                if (v !== source) {
+                  setSource(v)
+                  qualitySet(v === 'YouTube link' ? 'Quick' : 'Fast')
+                  fail('')
+                }
+              }}
+            />
+          </div>
           <label>
             YouTube URL or video ID
             <div className="row">
@@ -84,6 +115,8 @@ export function Analyze({ close, auth, created }) {
                   onChange={(e) => {
                     videoSet(e.target.value)
                     inspectSet(null)
+                    startSet('0:00:00')
+                    endSet('')
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
@@ -111,6 +144,7 @@ export function Analyze({ close, auth, created }) {
                   <button
                     type="button"
                     key={c.start}
+                    aria-pressed={start === time(c.start) && end === time(c.end)}
                     onClick={() => {
                       startSet(time(c.start))
                       endSet(time(c.end))
@@ -123,19 +157,24 @@ export function Analyze({ close, auth, created }) {
               </div>
             </div>
           )}
-          <label>
-            Matching MP4 recording
-            <input
-              type="file"
-              accept="video/mp4,.mp4"
-              required
-              onChange={(e) => fileSet(e.target.files[0])}
-            />
-          </label>
-          <small>
-            Use the same timeline as YouTube. Only silent frames are sent to OpenAI. Upload recordings
-            you have permission to share.
-          </small>
+          {!youtube && (
+            <>
+              {' '}
+              <label>
+                Matching MP4 recording
+                <input
+                  type="file"
+                  accept="video/mp4,.mp4"
+                  required
+                  onChange={(e) => fileSet(e.target.files[0])}
+                />
+              </label>
+              <small>
+                Use the same timeline as YouTube. Only silent frames are sent to OpenAI. Upload
+                recordings you have permission to share.
+              </small>
+            </>
+          )}
           <div className="grid2">
             <label>
               Start
@@ -181,23 +220,35 @@ export function Analyze({ close, auth, created }) {
           </div>
           <div className="spread">
             <strong>Quality</strong>
-            <Choose items={['Standard', 'Fast']} value={quality} set={qualitySet} />
+            <Choose
+              items={youtube ? ['Quick', 'Fast', 'Standard'] : ['Fast', 'Standard']}
+              value={quality}
+              set={qualitySet}
+            />
           </div>
           <small>
-            {quality === 'Standard'
-              ? 'Higher frame rates, cross-model audit and tie-breakers.'
-              : 'Lower frame rates without an audit.'}{' '}
-            4-quadrant split (TL/TR angled, BL/BR overhead) · Results stream in live · Club League WP
+            {youtube
+              ? 'Gemini reads the selected public YouTube range. OpenAI grades the shots and reviews strategy. No upload required.'
+              : 'OpenAI analyzes silent frames from your upload.'}
           </small>
           <div className="notice">
-            <Info /> Full games can take hours and incur substantial OpenAI charges. Test a short range
-            first.
+            <Info />{' '}
+            {quality === 'Quick'
+              ? 'Video review with approximate timings. Player grades require 16 consistent deliveries per end. Up to ' +
+                quickLimit +
+                ' model requests including retries.'
+              : quality === 'Fast'
+                ? 'Separate broom, execution and timing checks. A full game can require hundreds of requests.'
+                : 'Five or more observations per shot, plus an audit. This is the slowest and most expensive option.'}{' '}
+            API charges apply. Select a chapter to limit the range.
           </div>
-          {!auth.analysis && (
-            <p className="error">The administrator must set OPENAI_API_KEY to start analysis.</p>
+          {missing && (
+            <p role="status" className="error">
+              {missing}
+            </p>
           )}
           <ErrorLine error={error} />
-          <button className="primary full" disabled={!auth.analysis || !file}>
+          <button className="primary full" disabled={!!missing}>
             {busy || 'Start analysis'}
             <ArrowRight />
           </button>
@@ -287,35 +338,37 @@ export function Fix({ g, end, close, action }) {
         </small>
         <button className="primary full">Save corrections</button>
       </form>
-      <details>
-        <summary>Repair with OpenAI</summary>
-        <p>Uses saved corrections and cached scans. New calls may incur charges.</p>
-        <label>
-          <input type="checkbox" checked={grade} onChange={() => toggle(!grade)} />
-          Only re-grade
-        </label>
-        <label>
-          <input type="checkbox" checked={broom} onChange={() => check(!broom)} />
-          Re-check broom calls
-        </label>
-        <label>
-          Force specific ends
-          <input
-            placeholder="Optional, e.g. 2, 5"
-            value={force}
-            onChange={(ev) => list(ev.target.value)}
-          />
-        </label>
-        <div className="row">
-          <button onClick={() => repair(false)}>
-            <RefreshCw />
-            {force ? 'Repair selected' : 'Re-align end'}
-          </button>
-          <button disabled={!!force} onClick={() => repair(true)}>
-            All ends
-          </button>
-        </div>
-      </details>
+      {g.config.quality !== 'Quick' && (
+        <details>
+          <summary>Repair with AI</summary>
+          <p>Uses saved corrections and cached scans. New calls may incur charges.</p>
+          <label>
+            <input type="checkbox" checked={grade} onChange={() => toggle(!grade)} />
+            Only re-grade
+          </label>
+          <label>
+            <input type="checkbox" checked={broom} onChange={() => check(!broom)} />
+            Re-check broom calls
+          </label>
+          <label>
+            Force specific ends
+            <input
+              placeholder="Optional, e.g. 2, 5"
+              value={force}
+              onChange={(ev) => list(ev.target.value)}
+            />
+          </label>
+          <div className="row">
+            <button onClick={() => repair(false)}>
+              <RefreshCw />
+              {force ? 'Repair selected' : 'Re-align end'}
+            </button>
+            <button disabled={!!force} onClick={() => repair(true)}>
+              All ends
+            </button>
+          </div>
+        </details>
+      )}
       <ErrorLine error={error} />
     </Modal>
   )
@@ -334,16 +387,22 @@ export function Job({ job, action }) {
           </strong>{' '}
           · {job.message}
           <small>
-            {job.stats.calls} calls · {job.stats.tokens.toLocaleString()} tokens · {job.stats.hits}{' '}
-            cached
+            {job.stats.calls}
+            {job.stats.limit ? ' / ' + job.stats.limit : ''} calls · {job.stats.tokens.toLocaleString()}{' '}
+            reported tokens · {job.stats.hits} cached
           </small>
+          {job.stats.byModel?.map((m) => (
+            <small key={m.model}>
+              {m.model} · {m.input.toLocaleString()} input · {m.output.toLocaleString()} output tokens
+            </small>
+          ))}
         </div>
         <div className="row">
           <button onClick={() => toggle(!show)}>
             Log
             <ChevronDown />
           </button>
-          {!done && (
+          {!done && !(job.stats.calls >= job.stats.limit && !running) && (
             <button onClick={() => action(running ? 'cancel' : 'resume')}>
               {running ? 'Cancel' : 'Resume'}
             </button>

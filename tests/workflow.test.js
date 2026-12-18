@@ -177,3 +177,137 @@ test('job lock, cancellation, recovery, standard audit, no scoreboard and separa
   assert.equal(store.load(g.id).game.strategy.unknown, true)
   assert.equal(store.load(g.id).game.strategy.cards[1].dqi, 75)
 })
+
+const { time } = await import('../shared/curling.js')
+const { verifiedEnds } = await import('../server/segments.js')
+const quickConfig = {
+  ...config,
+  source: 'youtube',
+  upload: undefined,
+  start: 8674,
+  end: 9574,
+  quality: 'Quick',
+}
+const windowData = {
+  scoreboardAtStart: 'RED 0 YELLOW 0 END 1',
+  scoreboardAtEnd: 'RED 1 YELLOW 0 END 2',
+  changes: [],
+  limitations: '',
+  deliveries: Array.from({ length: 16 }, (_, i) => ({
+    at: time(8700 + 50 * i + (i % 3)),
+    far: time(8713 + 50 * i + (i % 3)),
+    end: 1,
+    direction: 'Away',
+    color: i % 2 ? 'Red' : 'Yellow',
+    stick: false,
+    called: 'Draw',
+    actual: 'Draw',
+    evidence: 'Broom on the T-line. Stone stopped on the button.',
+    confidence: 'Med',
+  })),
+}
+const review = {
+  summary: 'Sample overview',
+  caveat: 'Provisional',
+  notes: [
+    { section: 1, text: 'Check the opening.' },
+    { section: 2, text: 'Out of range.' },
+  ],
+}
+test('Quick requires a consistent end before assigning player grades', () => {
+  const section = { ...windowData, start: quickConfig.start, end: quickConfig.end }
+  const check = (s) => verifiedEnds([s], quickConfig)
+  assert.equal(check(section)[0].detections.length, 16)
+  for (const patch of [
+    { far: '2:25:01' },
+    { at: '0:00:01', far: '0:00:13' },
+    { direction: 'Home' },
+    { color: 'Red' },
+    { end: null },
+    { confidence: 'Low' },
+    { called: 'Unknown' },
+  ]) {
+    const s = structuredClone(section)
+    Object.assign(s.deliveries[0], patch)
+    assert.equal(check(s).length, 0)
+  }
+  assert.equal(check({ ...section, deliveries: section.deliveries.slice(1) }).length, 0)
+  assert.equal(verifiedEnds([section, section], quickConfig)[0].detections.length, 16)
+})
+test('Quick routes only the selected YouTube range to Gemini and only observations to OpenAI', async (t) => {
+  const c = quickConfig
+  const g = store.createGame(c, email)
+  process.env.GEMINI_API_KEY = 'test-only'
+  process.env.OPENAI_API_KEY = 'test-only'
+  const providers = []
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    const body = JSON.parse(opts.body)
+    if (url.startsWith('https://generativelanguage.googleapis.com/')) {
+      assert.equal(opts.headers['x-goog-api-key'], 'test-only')
+      const [video] = body.contents[0].parts
+      assert.equal(video.fileData.fileUri, 'https://www.youtube.com/watch?v=' + c.video)
+      assert.equal(video.videoMetadata.startOffset, '8674s')
+      assert.equal(video.videoMetadata.endOffset, '9574s')
+      providers.push('section')
+      return Response.json({
+        candidates: [{ content: { parts: [{ text: JSON.stringify(windowData) }] } }],
+        usageMetadata: { totalTokenCount: 100 },
+      })
+    }
+    const name = body.text.format.name
+    providers.push(name)
+    assert.equal(url, 'https://api.openai.com/v1/responses')
+    assert.equal(body.input[0].content.length, 1)
+    assert.ok(!opts.body.includes('youtube.com'))
+    const data =
+      name === 'film_review'
+        ? review
+        : { grades: Array.from({ length: 16 }, (_, i) => ({ ...rating, rock: i + 1 })) }
+    return Response.json({
+      usage: { total_tokens: 25 },
+      output: [{ content: [{ type: 'output_text', text: JSON.stringify(data) }] }],
+    })
+  })
+  await start(g, 'analysis', { requestLimit: 3 })
+  const { job, game } = store.load(g.id)
+  assert.equal(job.status, 'completed', job.message)
+  assert.equal(game.summary.graded, 16)
+  assert.equal(game.ends[0].shots[0].at, 8700)
+  assert.equal(game.ends[0].shots[0].grade, 75)
+  assert.equal(job.stats.tokens, 150)
+  assert.deepEqual(game.filmReview.notes, [{ at: 8674, text: 'Check the opening.' }])
+  await start(game, 'analysis', { requestLimit: 3 })
+  assert.equal(store.load(g.id).job.status, 'completed')
+  assert.deepEqual(providers, ['section', 'film_review', 'grade'])
+  const limited = store.createGame(c, email)
+  await start(limited, 'analysis', { requestLimit: 1 })
+  assert.match(store.load(limited.id).job.message, /Request limit reached/)
+  await start(store.load(limited.id).game, 'analysis', { requestLimit: 1 })
+  assert.equal(providers.length, 4)
+})
+test('Quick covers a full draw despite missing timestamps, with no fabricated result', async () => {
+  const c = { ...quickConfig, ends: 8, end: 17989 }
+  const g = store.createGame(c, email)
+  const windows = []
+  let reviews = 0
+  await start(g, 'analysis', { requestLimit: 24 }, () => async (name, schema, prompt, clip) => {
+    if (name === 'film_review') {
+      reviews++
+      return { data: schema.parse(review), model: 'offline' }
+    }
+    assert.equal(name, 'section')
+    assert.ok(clip.start >= c.start && clip.end <= c.end)
+    if (windows.length) assert.equal(windows.at(-1).end - clip.start, 30)
+    windows.push(clip)
+    return { data: schema.parse({ ...windowData, deliveries: [] }) }
+  })
+  const { game, job } = store.load(g.id)
+  assert.equal(job.status, 'completed', job.message)
+  assert.equal(windows[0].start, c.start)
+  assert.equal(windows.at(-1).end, c.end)
+  assert.ok(windows.length + reviews + c.ends <= 24)
+  assert.equal(reviews, 1)
+  assert.equal(game.summary.score, null)
+  assert.equal(game.summary.total, 0)
+  assert.equal(game.filmReview.summary, review.summary)
+})
