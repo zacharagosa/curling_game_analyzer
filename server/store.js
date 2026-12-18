@@ -96,11 +96,14 @@ export function startUpload(owner, size) {
 }
 export function createGame(config, owner) {
   const base =
-    config.video + '-' + config.start + (config.end - config.start < 1800 ? '-' + config.end : '')
+    (config.video || 'mp4-' + randomUUID()) +
+    '-' +
+    config.start +
+    (config.end - config.start < 1800 ? '-' + config.end : '')
   let id = base
   if (db.prepare('SELECT 1 FROM games WHERE id=?').get(id)) id += '-' + Date.now()
   const created = new Date().toISOString(),
-    title = config.title || 'Sheet ' + config.sheet + ' · ' + config.video
+    title = config.title || 'Sheet ' + config.sheet + ' · ' + (config.video || 'MP4')
   const g = { id, config, created, title, ends: [], scout: null, analysisVersion: 2 }
   db.prepare('INSERT INTO games(id,owner,title,created) VALUES(?,?,?,?)').run(id, owner, title, created)
   publish(g)
@@ -118,7 +121,8 @@ export function load(id) {
   const row = db.prepare('SELECT * FROM games WHERE id=?').get(id)
   check(row, 'Game not found.', 404)
   const game = JSON.parse(row.body)
-  if (restoreTimeline(game)) {
+  // Older games stored a near-hog URL. Refresh derived exports in memory only.
+  if (restoreTimeline(game) || !row.csv?.split('\n', 1)[0].includes(',Shot Timestamp,')) {
     recalculate(game)
     row.csv = csv(game)
   }

@@ -3,7 +3,7 @@ import { Decisions, EndComparison } from './Decisions'
 import { Coaching } from './Coaching'
 import React, { useState, useEffect, useRef } from 'react'
 import { Info, Check, TriangleAlert, Sparkles, PlayCircle } from 'lucide-react'
-import { wp, pct, score, result, delta, split, Choose, Dot, cls, usePref } from './common'
+import { wp, pct, score, result, delta, Choose, Dot, cls, usePref } from './common'
 import { teams, roles, time, shotType, mean } from '../shared/curling'
 export function Chart({ g, s, select, jump }) {
   const [mode, set] = usePref('highlights', 'Big swings'),
@@ -180,7 +180,7 @@ function Leaderboard({ g, filterPlayer }) {
       <table>
         <thead>
           <tr>
-            {['Player', 'Shots', 'Shooting', 'WPA', 'Back', 'Hog'].map((x) => (
+            {['Player', 'Shots', 'Shooting', 'WPA'].map((x) => (
               <th key={x}>{x}</th>
             ))}
           </tr>
@@ -198,8 +198,6 @@ function Leaderboard({ g, filterPlayer }) {
                 <td>{r.count}</td>
                 <td>{pct(r.pct)}</td>
                 <td>{delta(r.wpa)}</td>
-                <td>{split(r.back)}</td>
-                <td>{split(r.hog)}</td>
               </tr>
             ))}
         </tbody>
@@ -605,10 +603,12 @@ export function Sidebar({ g, s, select, tab, switchTab, low, toggle, fix, ...pro
                 <input type="checkbox" checked={swing} onChange={() => setSwing(!swing)} />
                 Swings ≥4%
               </label>
-              <label>
-                <input type="checkbox" checked={timing} onChange={() => setTiming(!timing)} />
-                Check splits
-              </label>
+              {(timing || all.some((a) => a.timingFlag)) && (
+                <label>
+                  <input type="checkbox" checked={timing} onChange={() => setTiming(!timing)} />
+                  Check splits
+                </label>
+              )}
               {filtered && (
                 <div className="spread full filter-summary">
                   <span>
@@ -694,11 +694,7 @@ export function Sidebar({ g, s, select, tab, switchTab, low, toggle, fix, ...pro
                       <TriangleAlert />
                     )}
                     <small>
-                      {a.time} · {a.player}{' '}
-                      {a.back != null || a.hog != null
-                        ? ' · ' + split(a.back) + ' / ' + split(a.hog)
-                        : ''}{' '}
-                      {a.timingFlag && ' · Check split'}
+                      {a.time} · {a.player}
                     </small>
                   </span>
                   <b

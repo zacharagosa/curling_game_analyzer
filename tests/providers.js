@@ -37,6 +37,52 @@ globalThis.fetch = async (url, options) => {
     })
   }
   assert.equal(url, 'https://api.openai.com/v1/responses')
+  const stage = body.text.format.name
+  if (stage !== 'film_review') {
+    assert.equal(body.model, 'gpt-6.3-astra')
+    if (stage !== 'grade') assert.ok(body.input[0].content.some((v) => v.type === 'input_image'))
+    const test = {
+      scout: {
+        state: 'active_play',
+        ends: [
+          {
+            start: 0,
+            end: 60,
+            direction: 'Away',
+            observedHammer: 'Red',
+            points: null,
+            source: 'unknown',
+            conceded: null,
+            note: 'Test',
+          },
+        ],
+      },
+      detect: { throws: [{ at: 27, far: 40, color: 'Yellow', stick: false }] },
+      broom: { called: 'Draw', callCategory: 'Draw', evidence: 'Button tap', confidence: 'High' },
+      execution: {
+        deliveryStart: 22,
+        actual: 'Draw',
+        category: 'Draw',
+        before: null,
+        after: null,
+        shooter: 'Test',
+        deliveredTeam: 'Yellow',
+        upright: false,
+        contact: 'none',
+        resting: 'in_house',
+        clipped: false,
+        confidence: 'High',
+      },
+      grade: {
+        grades: [{ rock: 1, grade: '100', confidence: 'High', why: 'Test', min: null, max: null }],
+      },
+    }[stage]
+    assert.ok(test, stage)
+    return Response.json({
+      usage: { total_tokens: 12, input_tokens: 10 },
+      output: [{ content: [{ type: 'output_text', text: JSON.stringify(test) }] }],
+    })
+  }
   assert.equal(body.text.format.name, 'film_review')
   assert.equal(body.model, 'gpt-6.3-astra')
   assert.equal(body.reasoning.effort, 'medium')

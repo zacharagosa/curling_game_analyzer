@@ -24,6 +24,7 @@ export function client(g, signal, log, stats, profile = g.config.modelProfile) {
     const cacheFields = [name, json, prompt, clip, order, exclude]
     const effort = premium ? 'medium' : 'low'
     if (premium) cacheFields.push(effort)
+    if (clip && g.config.mediaOffset) cacheFields.push(g.config.mediaOffset)
     const key = digest(JSON.stringify(cacheFields))
     const hit = db.prepare('SELECT value FROM cache WHERE game=? AND key=?').get(g.id, key)
     signal.throwIfAborted()
@@ -34,10 +35,15 @@ export function client(g, signal, log, stats, profile = g.config.modelProfile) {
     if (!process.env.OPENAI_API_KEY) throw Error('Set OPENAI_API_KEY on the server to run analysis.')
     const content = [{ type: 'input_text', text: prompt }]
     if (clip) {
-      const images = await frames(movie(g.config.upload), clip, signal)
+      const offset = g.config.mediaOffset || 0
+      const images = await frames(
+        movie(g.config.upload),
+        { ...clip, start: clip.start - offset, end: clip.end - offset },
+        signal,
+      )
       for (const frame of images) {
         content.push(
-          { type: 'input_text', text: frame.at.toFixed(2) + 's' },
+          { type: 'input_text', text: (frame.at + offset).toFixed(2) + 's' },
           {
             type: 'input_image',
             detail: 'high',
@@ -59,7 +65,7 @@ export function client(g, signal, log, stats, profile = g.config.modelProfile) {
         }
         if (/^gpt-[56]|^o\d/.test(model)) body.reasoning = { effort }
         else body.temperature = 0
-        countRequest(stats)
+        countRequest(stats, name)
         log(
           name +
             ' · ' +
@@ -95,7 +101,7 @@ export function client(g, signal, log, stats, profile = g.config.modelProfile) {
             break
           throw failure
         }
-        recordUsage(stats, model, data.usage?.total_tokens, data.usage?.input_tokens)
+        recordUsage(stats, model, data.usage?.total_tokens, data.usage?.input_tokens, name)
         if (data.incomplete_details?.reason === 'max_output_tokens') {
           failure = Error('Output truncated during ' + name)
           continue

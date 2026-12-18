@@ -65,7 +65,7 @@ export function videoClient(g, signal, log, stats, profile = g.config.modelProfi
         const slot = Math.max(now, nextStart)
         nextStart = slot + 2100
         await pause(slot - now, null, { signal })
-        countRequest(stats)
+        countRequest(stats, name)
         log(name + ' · ' + selected + ' · ' + start + '–' + end + 's')
         const response = await fetch(
           'https://generativelanguage.googleapis.com/v1beta/models/' +
@@ -117,6 +117,7 @@ export function videoClient(g, signal, log, stats, profile = g.config.modelProfi
           selected,
           result.usageMetadata?.totalTokenCount,
           result.usageMetadata?.promptTokenCount,
+          name,
         )
         const candidate = result.candidates?.[0]
         if (candidate?.finishReason === 'MAX_TOKENS') {

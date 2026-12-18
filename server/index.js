@@ -40,7 +40,7 @@ const team = z.enum(teams)
 const modelProfile = z.enum(modelProfiles)
 const cfg = z.object({
   modelProfile: modelProfile.optional(),
-  video: z.string().transform(videoId),
+  video: z.string().transform(videoId).nullish(),
   source: z.enum(['youtube', 'mp4']).default('mp4'),
   upload: z.uuid().optional(),
   title: z.string().max(150),
@@ -54,6 +54,14 @@ const cfg = z.object({
   quality: z.enum(['Quick', 'Fast', 'Standard']),
   date: z.string().max(40).optional(),
 })
+async function recording(upload, email) {
+  const u = db.prepare('SELECT * FROM uploads WHERE id=? AND owner=?').get(upload, email)
+  check(
+    u && statSync(movie(u.id), { throwIfNoEntry: false })?.size === u.size,
+    'Upload the complete MP4 first.',
+  )
+  return probe(movie(u.id))
+}
 const limits = new Map()
 function limit(name, n) {
   let a = limits.get(name)
@@ -255,6 +263,7 @@ const server = http.createServer(async (req, res) => {
       idle()
       check(process.env.OPENAI_API_KEY, 'The server needs OPENAI_API_KEY.', 503)
       if (c.source === 'youtube') {
+        check(c.video, 'Enter a YouTube link.')
         check(!c.upload, 'Select either YouTube or an MP4.')
         check(process.env.GEMINI_API_KEY, 'YouTube analysis needs GEMINI_API_KEY.', 503)
         const info = await inspect(c.video)
@@ -272,19 +281,18 @@ const server = http.createServer(async (req, res) => {
       }
       check(c.upload, 'Upload the complete MP4 first.')
       check(c.quality !== 'Quick', 'Quick analysis requires a public YouTube video.')
-      const u = db.prepare('SELECT * FROM uploads WHERE id=? AND owner=?').get(c.upload, user.email)
-      check(
-        u && statSync(movie(u.id), { throwIfNoEntry: false })?.size === u.size,
-        'Upload the complete MP4 first.',
-      )
-      const duration = await probe(movie(u.id))
+      const duration = await recording(c.upload, user.email)
       c.end ??= Math.floor(duration)
       check(
         c.end <= duration + 1 && c.end - c.start > 20 && c.end - c.start <= 21600,
         'Choose 21 seconds to six hours within the recording.',
       )
       idle()
-      check(db.prepare('DELETE FROM uploads WHERE id=?').run(u.id).changes, 'Upload already used.', 409)
+      check(
+        db.prepare('DELETE FROM uploads WHERE id=?').run(c.upload).changes,
+        'Upload already used.',
+        409,
+      )
       const g = createGame(c, user.email)
       start(g, 'analysis')
       return send({ id: g.id })
@@ -324,6 +332,64 @@ const server = http.createServer(async (req, res) => {
       'Game changed. Refresh and try again.',
       409,
     )
+    if (action === 'recording') {
+      check(
+        user.admin || owner === user.email,
+        'Only the uploader or an administrator can attach video.',
+        403,
+      )
+      check(
+        g.config.source === 'youtube' &&
+          !g.config.upload &&
+          g.config.quality !== 'Quick' &&
+          job?.kind === 'analysis' &&
+          ['interrupted', 'failed', 'cancelled'].includes(job.status),
+        'Choose a paused Fast or Standard YouTube analysis.',
+      )
+      const { upload, streamTime, fileTime } = z
+        .object({
+          upload: z.uuid(),
+          streamTime: z.int().min(g.config.start).max(g.config.end),
+          fileTime: z.int().min(0),
+        })
+        .parse(data)
+      const duration = await recording(upload, user.email)
+      // Retain the original analysis clock for cached shots and member edits.
+      const mediaOffset = streamTime - fileTime
+      const start = Math.max(g.config.start, mediaOffset)
+      const end = Math.min(g.config.end, Math.floor(mediaOffset + duration))
+      const first = g.scout?.length ? Math.min(...g.scout.map((e) => e.start)) : g.config.start
+      const last = g.scout?.length ? Math.max(...g.scout.map((e) => e.end)) : g.config.end
+      check(
+        fileTime < duration && start <= first && end >= last && end - start > 20,
+        'The MP4 must cover all detected ends. Check the two matching times.',
+      )
+      idle()
+      const current = load(id)
+      check(
+        current.revision === revision && current.job?.status === job.status,
+        'Game changed. Refresh before attaching.',
+        409,
+      )
+      Object.assign(g.config, { source: 'mp4', video: null, upload, mediaOffset, start, end })
+      job.message = 'MP4 attached. Check the replay alignment, then resume with OpenAI.'
+      job.status = 'interrupted'
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        check(
+          db.prepare('DELETE FROM uploads WHERE id=? AND owner=?').run(upload, user.email).changes,
+          'Upload already used.',
+          409,
+        )
+        publish(g)
+        saveJob(id, job)
+        db.exec('COMMIT')
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+      return send()
+    }
     if (action === 'dismiss') {
       saveJob(id, null)
       return send()
@@ -382,6 +448,10 @@ const server = http.createServer(async (req, res) => {
       const { number, previous, direction, ...shot } = row
       if (direction) e.direction = direction
       const target = prev || {}
+      if (prev && prev.at !== row.at) {
+        delete target.deliveryStart
+        delete target.replayStart
+      }
       if (!prev) e.shots.push(target)
       Object.assign(target, shot, {
         provisional: false,

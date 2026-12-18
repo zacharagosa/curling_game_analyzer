@@ -18,7 +18,11 @@ export function start(g, kind, options = {}, makeClient = client) {
   idle()
   const control = new AbortController(),
     signal = control.signal
-  const previous = options.requestLimit ? load(g.id).job : null
+  const prior = kind === 'analysis' ? load(g.id).job : null
+  const previous =
+    prior?.kind === kind && ['failed', 'interrupted', 'cancelled'].includes(prior.status)
+      ? prior
+      : null
   const job = {
     kind,
     options,
@@ -29,7 +33,14 @@ export function start(g, kind, options = {}, makeClient = client) {
     stage: 'Queued',
     message: 'Starting',
     log: previous?.log || [],
-    stats: { calls: 0, hits: 0, tokens: 0, ...previous?.stats, limit: options.requestLimit },
+    stats: {
+      calls: 0,
+      hits: 0,
+      tokens: 0,
+      stages: {},
+      ...previous?.stats,
+      limit: options.requestLimit,
+    },
   }
   active = { id: g.id, kind, control }
   const save = () => saveJob(g.id, job)
@@ -70,6 +81,10 @@ export function start(g, kind, options = {}, makeClient = client) {
             .replaceAll(process.env.OPENAI_API_KEY || '___unused___', '[redacted]')
             .replaceAll(process.env.GEMINI_API_KEY || '___unused___', '[redacted]')
             .slice(0, 500)
+      if (job.status === 'failed' && /^Gemini 402\b/.test(job.message)) {
+        job.status = 'interrupted'
+        job.message = 'Gemini prepaid credits depleted. Saved progress is available to resume.'
+      }
       // Stop any sibling clip requests and pending rate-limit waits on failure.
       control.abort()
     } finally {

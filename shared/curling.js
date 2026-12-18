@@ -16,6 +16,23 @@ export const time = (s) =>
   [Math.floor(s / 3600), Math.floor(s / 60) % 60, Math.floor(s) % 60]
     .map((v, i) => (i ? String(v).padStart(2, '0') : v))
     .join(':')
+// The analysis timestamp identifies a shot. Seeking must never move that key.
+// Original CSV clip times mark the push, whereas automated detections mark near hog.
+export function replayCue(config, s, view = 'Delivery') {
+  const { at, deliveryStart, replayStart } = s
+  let target = at
+  if (!s.marker) {
+    if (view === 'Broom') target = at - 25
+    else if (view === 'House') target = Number.isFinite(s.far) ? s.far : at + 14
+    else if (view === 'Delivery') {
+      if (Number.isFinite(replayStart)) target = replayStart
+      else if (Number.isFinite(deliveryStart) && deliveryStart >= at - 10 && deliveryStart < at)
+        target = deliveryStart - 1
+      else target = at - (config.quality === 'Imported' || s.status === 'confirmed' ? 1 : 6)
+    }
+  }
+  return Math.max(config.start, Math.min(config.end, Math.floor(target)))
+}
 export function seconds(str) {
   if (!/^(?:\d+:)?[0-5]?\d:[0-5]\d$/.test(str)) throw Error('Use h:mm:ss for times.')
   return str.split(':').reduce((a, v) => a * 60 + Number(v), 0)
@@ -295,6 +312,7 @@ export function recalculate(game) {
       const known = Number.isInteger(s.rock) && s.rock >= 1 && s.rock <= 16
       const team = (known && slotTeam(hammer, s.rock)) || s.color || null
       const role = known ? roles[Math.floor((s.rock - 1) / 4)] : null
+      const cue = replayCue(game.config, s) - (game.config.mediaOffset || 0)
       Object.assign(s, {
         seq: ++seq,
         end: e.number,
@@ -312,8 +330,13 @@ export function recalculate(game) {
           !e.processing &&
           s === e.shots.at(-1) &&
           (s.rock === 16 || (!e.partial && e.points != null) || !!e.conceded),
-        time: time(s.at),
-        url: 'https://www.youtube.com/watch?v=' + game.config.video + '&t=' + Math.floor(s.at) + 's',
+        time: time(cue),
+        url: game.config.video
+          ? 'https://www.youtube.com/watch?v=' + game.config.video + '&t=' + cue + 's'
+          : '/api/games/' +
+            encodeURIComponent(game.config.recordingId || game.id) +
+            '/movie#t=' +
+            cue,
         verdict: verdict(s.grade),
       })
       s.endNote = s.final ? e.note : null
@@ -422,7 +445,17 @@ export function editedGame(game, edits) {
     if (!Object.hasOwn(s, 'originalBack')) s.originalBack = s.back ?? null
     if (!Object.hasOwn(s, 'originalHog')) s.originalHog = s.hog ?? null
     if (patch)
-      for (const key of ['grade', 'called', 'actual', 'note', 'reviewed', 'hog', 'back', 'timingFlag'])
+      for (const key of [
+        'grade',
+        'called',
+        'actual',
+        'note',
+        'reviewed',
+        'hog',
+        'back',
+        'timingFlag',
+        'replayStart',
+      ])
         if (Object.hasOwn(patch, key)) s[key] = patch[key]
     s.timingEdited = (s.back ?? null) !== s.originalBack || (s.hog ?? null) !== s.originalHog
     s.edited = !!patch || !!s.importedEdit || !!s.edited
@@ -437,7 +470,7 @@ function cell(x) {
 }
 export function csv(g) {
   const header =
-    'Seq,End,Rock #,Team,Position,Player,Team Rock #,Hammer,Score Entering,Called Shot (est.),Actual Shot,Verdict,Score (%),Confidence,Back-to-Hog (s),Hog-to-Hog (s),House After,WP Before (%),WP After (%),WPA Red (%),WPA Shooter (%),Leverage,Call Verdict,Call Reasoning,Clip Time,Clip URL,Pass Depth,Execution Reasoning,Note,Reviewed,Provisional,Evidence,Edited,Original Back-to-Hog (s),Original Hog-to-Hog (s),Check split'
+    'Seq,End,Rock #,Team,Position,Player,Team Rock #,Hammer,Score Entering,Called Shot (est.),Actual Shot,Verdict,Score (%),Confidence,Back-to-Hog (s),Hog-to-Hog (s),House After,WP Before (%),WP After (%),WPA Red (%),WPA Shooter (%),Leverage,Call Verdict,Call Reasoning,Clip Time,Clip URL,Pass Depth,Execution Reasoning,Note,Reviewed,Provisional,Evidence,Edited,Original Back-to-Hog (s),Original Hog-to-Hog (s),Check split,Shot Timestamp,Delivery Start (s)'
   return [
     header,
     ...g.ends.flatMap((e) =>
@@ -480,6 +513,8 @@ export function csv(g) {
           Object.hasOwn(s, 'originalBack') ? s.originalBack : s.back,
           Object.hasOwn(s, 'originalHog') ? s.originalHog : s.hog,
           s.timingFlag,
+          time(s.at - (g.config.mediaOffset || 0)),
+          s.deliveryStart == null ? null : s.deliveryStart - (g.config.mediaOffset || 0),
         ]
           .map(cell)
           .join(',')

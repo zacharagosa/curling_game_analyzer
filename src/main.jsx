@@ -20,7 +20,7 @@ import '@fontsource-variable/dm-sans/index.css'
 import './style.css'
 import { Brand, api, Dot, CopyButton, ErrorLine, usePref, pct, score, result, wp } from './common'
 import { Login, Members } from './Login'
-import { Analyze, Job, Fix, Delivery } from './Forms'
+import { Analyze, Job, Fix, Delivery, AttachRecording } from './Forms'
 import { Player, Detail } from './Player'
 import { Chart, Sidebar } from './Review'
 import { readShots, importedReview } from '../shared/import'
@@ -96,14 +96,7 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
     window.history.replaceState(null, '', url)
   }, [game.id])
   const cue = anchor ?? (!s ? g.config.start : null)
-  const playback =
-    cue == null
-      ? s
-      : {
-          at: cue,
-          marker: true,
-          url: 'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + Math.floor(cue) + 's',
-        }
+  const playback = cue == null ? s : { at: cue, marker: true }
   function jump(at) {
     if (at == null) return
     setAnchor(at)
@@ -296,7 +289,9 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
           </small>
         </section>
       )}
-      {shots.length > 0 && <Chart g={g} s={anchor == null ? s : null} select={select} jump={jump} />}
+      {shots.length > 0 && (
+        <Chart g={g} s={anchor == null ? s : null} select={select} jump={jump} />
+      )}
       {!shots.length && !g.filmReview ? (
         <section className="panel empty">
           <Film />
@@ -323,6 +318,7 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
               change={change}
               locked={locked}
               selection={selection}
+              customStart={edits[s?.at]?.replayStart != null}
             />
             {anchor != null && s && (
               <button className="link return-shot" onClick={() => select(s, false)}>
@@ -490,7 +486,8 @@ function Workspace({ auth, reload }) {
         g.ends.length > 12 ||
         g.config.ends > 12 ||
         g.config.ends < 1 ||
-        videoId(g.config.video) !== g.config.video
+        (!(g.config.source === 'mp4' && !g.config.video) &&
+          videoId(g.config.video) !== g.config.video)
       )
         throw Error()
       editedGame(g, {})
@@ -626,7 +623,23 @@ function Workspace({ auth, reload }) {
             View running job →
           </button>
         )}
-        {job && <Job game={game} job={job} action={(op) => action(op).catch(notify)} />}
+        {job && (
+          <Job
+            game={game}
+            job={job}
+            action={(op) => action(op).catch(notify)}
+            attach={
+              !locked &&
+              list.find((x) => x.id === id)?.canDelete &&
+              game.config.source === 'youtube' &&
+              game.config.quality !== 'Quick' &&
+              job.kind === 'analysis' &&
+              ['failed', 'interrupted', 'cancelled'].includes(job.status)
+                ? () => setModal('recording:' + id)
+                : null
+            }
+          />
+        )}
         {game ? (
           <Boundary key={(file ? 'file:' : 'server:') + game.id}>
             <Review
@@ -647,6 +660,15 @@ function Workspace({ auth, reload }) {
           </section>
         )}
       </main>
+      {modal === 'recording:' + id && game && !file && (
+        <AttachRecording
+          game={game}
+          revision={current.revision}
+          auth={auth}
+          attach={(data) => action('recording', data)}
+          close={() => setModal('')}
+        />
+      )}
       {modal === 'members' && <Members user={user} close={() => setModal('')} />}
       {modal === 'analyze' && <Analyze auth={auth} close={() => setModal('')} created={open} />}
     </>

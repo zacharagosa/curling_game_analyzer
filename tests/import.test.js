@@ -93,3 +93,29 @@ test('partial observations keep timing evidence and separate end swings from pla
     true,
   )
 })
+
+test('CSV replays start at delivery, preserve the analysis key and never compound an offset', async () => {
+  const { replayCue } = await import('../shared/curling.js')
+  const g = readShots(data)
+  assert.equal(g.ends[0].shots[0].time, '0:11:01')
+  const updated = editedGame(g, { 662: { replayStart: 659 } })
+  const [a, b] = readShots(csv(updated)).ends[0].shots
+  assert.equal(a.at, 662)
+  assert.equal(a.time, '0:10:59')
+  assert.equal(b.time, '0:11:43')
+  const c = { quality: 'Standard', start: 400, end: 700 }
+  assert.equal(replayCue(c, { at: 662 }), 656)
+  assert.equal(replayCue(c, { at: 662, deliveryStart: 657.5 }), 656)
+  assert.equal(replayCue(c, { at: 662, deliveryStart: 3 }), 656)
+  assert.equal(replayCue(c, { at: 401 }), 400)
+  assert.equal(replayCue(c, { at: 690 }, 'House'), 700)
+  assert.equal(replayCue(c, { at: 662, marker: true }, 'Broom'), 662)
+  const privateCopy = recalculate({
+    ...g,
+    config: { ...g.config, video: null, source: 'mp4', mediaOffset: 600 },
+  })
+  const restored = readShots(csv(privateCopy))
+  assert.equal(restored.config.video, null)
+  assert.equal(restored.ends[0].shots[0].time, '0:01:01')
+  assert.match(restored.ends[0].shots[0].url, /^\/api\/games\/.*\/movie#t=61$/)
+})

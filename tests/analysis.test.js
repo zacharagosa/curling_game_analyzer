@@ -135,3 +135,28 @@ test('missing verification flags do not invalidate the ranking of imported spotl
   assert.ok(picks.every((x) => Number.isFinite(x.rank)))
   assert.equal(picks[0].shot.seq, 9)
 })
+
+test('intent separates a guarded counter and button cue from guard weight, without seeing the finish', async () => {
+  const { callContext } = await import('../server/intent.js')
+  const e = { number: 1, entering: [0, 0], hammer: 'Yellow', points: -3, note: 'hidden result' }
+  const s = { rock: 15, color: 'Red', actual: 'hidden result', grade: 25 }
+  const before = {
+    lying: 'Red',
+    count: 1,
+    ring: '4ft',
+    guarded: true,
+    redGuards: 2,
+    yellowStones: 2,
+    summary: 'hidden result',
+  }
+  const context = callContext({ ends: 8 }, e, s, before)
+  assert.match(context, /"thrower":"Red"/)
+  assert.match(context, /"redGuards":2/)
+  assert.match(context, /"ownStonesAfterThis":0,"opponentStonesAfterThis":1/)
+  assert.match(context, /draw to add a point/)
+  assert.doesNotMatch(context, /hidden result|25/)
+  const changed = callContext({ ends: 8 }, { ...e, points: 1 }, { ...s, grade: 0 }, before)
+  assert.equal(context, changed)
+  assert.match(callContext({ ends: 8 }, e, { rock: 16 }, before), /no reply to guard/)
+  assert.doesNotMatch(callContext({ ends: 8 }, e, s, null), /Shot rock is guarded/)
+})

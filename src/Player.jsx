@@ -14,7 +14,7 @@ import {
   Info,
 } from 'lucide-react'
 import { usePref, Choose, Dot, wp, delta, pct, split, cls } from './common'
-import { verdict, time } from '../shared/curling'
+import { verdict, time, replayCue } from '../shared/curling'
 let youtube
 function yt() {
   if (!youtube)
@@ -96,31 +96,42 @@ function Measure({ getTime, change, locked }) {
     </details>
   )
 }
-export function Player({ s, g, step, offline, change, locked, selection }) {
+export function Player({ s, g, step, offline, change, locked, selection, customStart }) {
   const [speed, setSpeed] = usePref('speed', 1),
     [view, zoom] = usePref('zoom', 'All 4'),
-    [auto, cue] = usePref('cue', true)
-  const [local, useLocal] = useState(false),
+    [startAt, setStartAt] = usePref('replayView', 'Delivery')
+  const selected = s ? replayCue(g.config, s, startAt) : g.config.start
+  const offset = g.config.mediaOffset || 0
+  const [useUpload, useLocal] = useState(false),
     [error, fail] = useState(false),
     [playing, play] = useState(false),
-    [clock, setClock] = useState(s?.at || 0),
+    [clock, setClock] = useState(selected),
+    [linkAt, setLinkAt] = useState(selected),
     [targetSide, setTargetSide] = usePref('target:' + g.id, {})
   const frame = useRef(),
     media = useRef(),
     player = useRef(),
-    target = useRef(0)
+    target = useRef(selected)
+  const local = useUpload || !g.config.video
+  useEffect(() => {
+    fail(false)
+    play(false)
+  }, [local])
   const side = s?.direction || targetSide[s?.end]
   const corner = cameras(side)[views.indexOf(view)]
   function jump(at) {
     target.current = Math.max(g.config.start, Math.min(g.config.end, at))
     setClock(target.current)
-    if (local && media.current) media.current.currentTime = target.current
+    setLinkAt(Math.floor(target.current))
+    if (local && media.current) media.current.currentTime = target.current - offset
     else player.current?.seekTo(target.current, true)
   }
-  const skip = (n) =>
-    jump(
-      ((local ? media.current?.currentTime : player.current?.getCurrentTime()) ?? target.current) + n,
-    )
+  function position() {
+    if (!local) return player.current?.getCurrentTime?.()
+    const now = media.current?.currentTime
+    return Number.isFinite(now) ? now + offset : undefined
+  }
+  const skip = (n) => jump((position() ?? target.current) + n)
   function toggle() {
     if (local) {
       if (playing) media.current?.pause()
@@ -173,15 +184,15 @@ export function Player({ s, g, step, offline, change, locked, selection }) {
     }
   }, [g.id, local, !!s])
   useEffect(() => {
-    if (s) jump(s.at - (auto && !s.marker ? 25 : 0))
-  }, [s?.at, s?.marker, auto, local, selection])
+    if (s) jump(selected)
+  }, [s?.at, s?.marker, selected, local, selection])
   useEffect(() => {
     const timer = setInterval(() => {
-      const now = local ? media.current?.currentTime : player.current?.getCurrentTime?.()
+      const now = position()
       if (Number.isFinite(now)) setClock(Math.floor(now))
     }, 400)
     return () => clearInterval(timer)
-  }, [local])
+  }, [local, offset])
   useEffect(() => {
     if (media.current) media.current.playbackRate = speed
     player.current?.setPlaybackRate(speed)
@@ -204,11 +215,11 @@ export function Player({ s, g, step, offline, change, locked, selection }) {
         k: () => step(-1),
         arrowup: () => step(-1),
         ' ': toggle,
-        arrowleft: () => skip(-5),
-        arrowright: () => skip(5),
-        b: () => jump(s.at - 25),
-        d: () => jump(s.at),
-        h: () => jump(s.at + 14),
+        arrowleft: () => skip(e.shiftKey ? -1 : -5),
+        arrowright: () => skip(e.shiftKey ? 1 : 5),
+        b: () => jump(replayCue(g.config, s, 'Broom')),
+        d: () => jump(replayCue(g.config, s)),
+        h: () => jump(replayCue(g.config, s, 'House')),
         escape: () => zoom(views[0]),
       }[k]
       if (fn) {
@@ -221,6 +232,12 @@ export function Player({ s, g, step, offline, change, locked, selection }) {
     return () => window.removeEventListener('keydown', key)
   })
   if (!s) return null
+  if (!g.config.video && (offline || !g.config.upload))
+    return (
+      <section className="panel block">
+        Open the saved game in the club library for private MP4 playback.
+      </section>
+    )
   return (
     <section className="panel player">
       <div className="screen">
@@ -243,15 +260,15 @@ export function Player({ s, g, step, offline, change, locked, selection }) {
         {error ? (
           <div className="fallback">
             Playback unavailable
-            <a
-              href={
-                'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + Math.floor(clock) + 's'
-              }
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open on YouTube <ExternalLink />
-            </a>
+            {g.config.video && (
+              <a
+                href={'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + linkAt + 's'}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open on YouTube <ExternalLink />
+              </a>
+            )}
             {!local && !offline && g.config.upload && (
               <button
                 onClick={() => {
@@ -289,7 +306,7 @@ export function Player({ s, g, step, offline, change, locked, selection }) {
             </button>
           </div>
           <div className="row">
-            <b className="clock">{time(clock)}</b>
+            <b className="clock">{time(clock - offset)}</b>
             <button aria-label="Back 5 seconds" onClick={() => skip(-5)}>
               <RotateCcw />
               5s
@@ -313,27 +330,67 @@ export function Player({ s, g, step, offline, change, locked, selection }) {
         </div>
         <div className="spread wrap">
           <div className="row">
-            {['Broom −25s', 'Delivery', 'House'].map((t, i) => (
-              <button key={t} onClick={() => jump(s.at + [-25, 0, 14][i])}>
-                {t}
+            {s.marker ? (
+              <button onClick={() => jump(s.at)}>Replay section</button>
+            ) : (
+              ['Broom', 'Delivery', 'House'].map((view) => (
+                <button key={view} onClick={() => jump(replayCue(g.config, s, view))}>
+                  {view}
+                </button>
+              ))
+            )}
+            {!s.marker && !offline && !error && (
+              <button
+                className="link"
+                title="Save the current video time as this shot’s start in this browser"
+                onClick={() => {
+                  const now = position()
+                  if (!Number.isFinite(now)) return
+                  setStartAt('Delivery')
+                  change({
+                    replayStart: Math.floor(Math.max(g.config.start, Math.min(now, g.config.end))),
+                  })
+                }}
+              >
+                Set start here
               </button>
-            ))}
+            )}
           </div>
-          <a
-            href={'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + Math.floor(clock) + 's'}
-            target="_blank"
-            rel="noreferrer"
-          >
-            YouTube <ExternalLink />
-          </a>
+          {g.config.video && (
+            <a
+              href={'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + linkAt + 's'}
+              target="_blank"
+              rel="noreferrer"
+            >
+              YouTube <ExternalLink />
+            </a>
+          )}
         </div>
         <div className="spread wrap">
           <Choose items={views} value={view} set={zoom} />
-          <label>
-            <input type="checkbox" checked={auto} onChange={() => cue(!auto)} />
-            Auto-cue −25s
-          </label>
+          {!s.marker && (
+            <label className="row">
+              Start at
+              <select
+                aria-label="Start at"
+                value={startAt}
+                onChange={(ev) => setStartAt(ev.target.value)}
+              >
+                <option>Delivery</option>
+                <option value="Broom">Broom (−25s)</option>
+                <option>House</option>
+              </select>
+            </label>
+          )}
         </div>
+        {!s.marker && !offline && !error && customStart && (
+          <small role="status">
+            Saved start · {s.time} in this browser{' '}
+            <button className="link" onClick={() => change({ replayStart: undefined })}>
+              Reset start
+            </button>
+          </small>
+        )}
         {!s.marker && !offline && !error && (
           <Measure
             key={s.at}
@@ -353,7 +410,7 @@ export function Player({ s, g, step, offline, change, locked, selection }) {
             {!side && <small>Choose a target for camera zoom.</small>}
           </div>
         )}
-        {!offline && g.config.upload && (
+        {!offline && g.config.video && g.config.upload && (
           <button
             className="link"
             onClick={() => {
@@ -421,8 +478,7 @@ export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot 
       <div className="row wrap">
         {[
           s.provisional && 'Provisional',
-          s.timingFlag && 'Check split',
-          s.timingEdited && 'Split corrected',
+          s.callConfirmed && 'Call confirmed',
           s.hammer && 'Hammer',
           s.color && 'Stream label: ' + s.color,
           s.stick && 'Verify rock',
@@ -445,8 +501,6 @@ export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot 
         {[
           ['Called (est.)', s.called],
           ['Actual shot', s.actual],
-          ['Back → Hog', split(s.back)],
-          ['Hog → Hog', split(s.hog)],
           ['Red WP change', delta(s.wpa) + ' · ' + wp(s.wpBefore) + ' → ' + wp(s.wpAfter)],
         ].map(([k, v]) => (
           <div key={k}>
@@ -461,8 +515,16 @@ export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot 
           <House title="House after" board={s.after} />
         </div>
       )}
-      {!!s.timingWarnings?.length && !s.timingEdited && (
-        <small className="warning">{s.timingWarnings.join(' ')}</small>
+      {s.evidence && (
+        <details>
+          <summary>Why this call?</summary>
+          <p>{s.evidence}</p>
+          {s.previousEstimate && (
+            <small>
+              Before member review · {s.previousEstimate.called} · {pct(s.previousEstimate.grade)}
+            </small>
+          )}
+        </details>
       )}
       <h4 title="0 Missed · 25 Mostly missed · 50 Partial · 75 Mostly made · 100 Made">
         Execution rating <Info />
@@ -500,8 +562,14 @@ export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot 
           <details>
             <summary>Check or correct splits</summary>
             <p>
-              Estimates from the recording. Original back to hog {split(s.originalBack)}, hog to hog{' '}
-              {split(s.originalHog)}. Corrections are local and leave grades unchanged.
+              Back to hog <b>{split(s.back)}</b> · Hog to hog <b>{split(s.hog)}</b>
+            </p>
+            {!!s.timingWarnings?.length && !s.timingEdited && (
+              <small className="warning">{s.timingWarnings.join(' ')}</small>
+            )}
+            <p>
+              Original back to hog {split(s.originalBack)}, hog to hog {split(s.originalHog)}.
+              Corrections are local and leave grades unchanged.
             </p>
             <form
               key={s.at + '-' + s.back + '-' + s.hog + '-' + s.timingFlag}
@@ -598,13 +666,11 @@ export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot 
         </fieldset>
       )}
       <details>
-        <summary>Timing passes, WP detail & camera guide</summary>
+        <summary>Shot evidence, WP detail & camera guide</summary>
         <p>
           {s.depth} · {s.direction || 'Unknown'} target {s.shooter && ' · ' + s.shooter}
         </p>
-        <p>
-          {s.evidence} {s.original && ' · Original result ' + s.original}
-        </p>
+        <p>{s.original && 'Original result · ' + s.original}</p>
         {s.passes?.map((x, i) => (
           <small key={i}>
             Pass {i + 1} · Back {split(x.back)} · Hog {split(x.hog)}
@@ -619,7 +685,10 @@ export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot 
           Shooter WPA {delta(s.own)}
         </p>
         <p>Delivery / House overhead / Broom · {cameras(s.direction).slice(1).join(' / ')}</p>
-        <p>J / K step · Space play · ← / → skip 5s · B / D / H cue · 1–4 zoom · Esc reset</p>
+        <p>
+          J / K step · Space play · ← / → skip 5s · Shift + arrow 1s · B / D / H cue · 1–4 zoom ·
+          Esc reset
+        </p>
       </details>
     </section>
   )

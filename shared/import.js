@@ -50,7 +50,10 @@ const team = (x) => teams.find((t) => t.toLowerCase() === x?.toLowerCase()) || n
 
 export function readShots(source) {
   const rows = table(source)
-  const video = videoId(rows[0]['Clip URL'])
+  const privateClip = (row) =>
+    row['Clip URL']?.match(/^\/api\/games\/([\w-]{1,120})\/movie#t=\d+$/)?.[1]
+  const recordingId = privateClip(rows[0])
+  const video = recordingId ? null : videoId(rows[0]['Clip URL'])
   const ends = new Map(),
     times = new Set()
   for (const row of rows) {
@@ -65,8 +68,11 @@ export function readShots(source) {
       (!color && !yes(row.Provisional))
     )
       throw Error('Check the end, rock and team fields.')
-    if (videoId(row['Clip URL']) !== video) throw Error('Choose shots from a single video.')
-    const at = seconds(row['Clip Time'])
+    if (recordingId ? privateClip(row) !== recordingId : videoId(row['Clip URL']) !== video)
+      throw Error('Choose shots from a single video.')
+    const clipTime = seconds(row['Clip Time'])
+    const at = row['Shot Timestamp'] ? seconds(row['Shot Timestamp']) : clipTime
+    if (clipTime > 86400) throw Error('Check the replay time.')
     if (times.has(at) || at > 86400) throw Error('Check for repeated or out-of-range clip times.')
     times.add(at)
     if (!ends.has(n))
@@ -90,6 +96,8 @@ export function readShots(source) {
     if (incoming) e.observedScore = incoming.slice(1).map(Number)
     e.shots.push({
       at,
+      ...(row['Shot Timestamp'] ? { replayStart: clipTime } : {}),
+      deliveryStart: number(row['Delivery Start (s)'], 0, 86400),
       rock,
       color,
       called,
@@ -125,16 +133,18 @@ export function readShots(source) {
     e.observedHammer = hammer.length === 1 ? hammer[0] : null
     e.partial = e.shots.length < 16
   }
-  const start = Math.max(0, Math.min(...times) - 25)
+  const replays = sorted.flatMap((e) => e.shots.map((s) => s.replayStart ?? s.at))
+  const start = Math.max(0, Math.min(...times, ...replays) - 25)
   const g = recalculate({
-    id: video + '-' + start + '-csv',
+    id: (video || recordingId) + '-' + start + '-csv',
     title: 'Red vs. Yellow · ' + video,
     created: new Date().toISOString(),
     config: {
       video,
-      source: 'youtube',
+      source: recordingId ? 'mp4' : 'youtube',
+      recordingId,
       start,
-      end: Math.max(...times) + 35,
+      end: Math.max(...times, ...replays) + 35,
       quality: 'Imported',
       ends: Math.max(8, sorted.at(-1).number),
       hammer: null,

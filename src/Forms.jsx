@@ -3,11 +3,34 @@ import React, { useState, useEffect, useRef } from 'react'
 import { Video, ArrowRight, Search, ChevronDown, RefreshCw, Info } from 'lucide-react'
 import { Modal, api, Choose, Dot, ErrorLine, result } from './common'
 import { videoId, time, seconds, teams, quickLimit } from '../shared/curling'
+async function uploadRecording(file, auth, upload, set) {
+  if (file.size > auth.maxBytes)
+    throw Error('Maximum recording size is ' + auth.maxBytes / 1024 ** 3 + ' GB.')
+  set('Preparing…')
+  if (file !== upload.current.file) {
+    const { id } = await api('uploads', 'POST', { size: file.size })
+    upload.current = { file, id, offset: 0 }
+  }
+  const u = upload.current
+  while (u.offset < file.size) {
+    set('Uploading ' + Math.floor((100 * u.offset) / file.size) + '%')
+    const res = await api(
+      'uploads/' + u.id + '?offset=' + u.offset,
+      'PUT',
+      file.slice(u.offset, u.offset + 8 * 1024 ** 2),
+    )
+    u.offset = res.offset
+  }
+  return u.id
+}
+
 export function Analyze({ close, auth, created }) {
-  const [source, setSource] = useState('YouTube link'),
-    [quality, qualitySet] = useState('Quick'),
+  const direct = auth.youtubeAnalysis && auth.inspect
+  const [source, setSource] = useState(direct ? 'YouTube link' : 'Upload MP4'),
+    [quality, qualitySet] = useState(direct ? 'Quick' : 'Fast'),
     [selection, setSelection] = useState(null),
     [info, inspectSet] = useState(null),
+    [linked, setLinked] = useState(false),
     [start, startSet] = useState('0:00:00'),
     [end, endSet] = useState(''),
     [busy, set] = useState(''),
@@ -26,7 +49,7 @@ export function Analyze({ close, auth, created }) {
       : youtube && !auth.inspect
         ? 'Set YOUTUBE_API_KEY to check the public video.'
         : !youtube && !file
-          ? 'Choose a matching MP4 to enable Start analysis.'
+          ? 'Choose an MP4 to enable Start analysis.'
           : ''
   async function inspect() {
     try {
@@ -48,7 +71,7 @@ export function Analyze({ close, auth, created }) {
       const form = Object.fromEntries(new FormData(e.target))
       const config = {
         ...form,
-        video: videoId(video),
+        video: youtube || linked ? videoId(video) : null,
         sheet: +form.sheet,
         ends: +form.ends,
         hammer: form.hammer || null,
@@ -66,25 +89,9 @@ export function Analyze({ close, auth, created }) {
         created(id)
         return
       }
-      if (file.size > auth.maxBytes)
-        throw Error('Maximum recording size is ' + auth.maxBytes / 1024 ** 3 + ' GB.')
-      set('Preparing…')
-      if (file !== upload.current.file) {
-        const { id } = await api('uploads', 'POST', { size: file.size })
-        upload.current = { file, id, offset: 0 }
-      }
-      const u = upload.current
-      while (u.offset < file.size) {
-        set('Uploading ' + Math.floor((100 * u.offset) / file.size) + '%')
-        const res = await api(
-          'uploads/' + u.id + '?offset=' + u.offset,
-          'PUT',
-          file.slice(u.offset, u.offset + 8 * 1024 ** 2),
-        )
-        u.offset = res.offset
-      }
+      const idUpload = await uploadRecording(file, auth, upload, set)
       set('Checking recording…')
-      const { id } = await api('games', 'POST', { ...config, upload: u.id })
+      const { id } = await api('games', 'POST', { ...config, upload: idUpload })
       created(id)
     } catch (e) {
       fail(e.message)
@@ -103,6 +110,7 @@ export function Analyze({ close, auth, created }) {
               value={source}
               set={(v) => {
                 if (v !== source) {
+                  if (v === 'Upload MP4') setLinked(!!video.trim())
                   setSource(v)
                   qualitySet(v === 'YouTube link' ? 'Quick' : 'Fast')
                   fail('')
@@ -110,35 +118,69 @@ export function Analyze({ close, auth, created }) {
               }}
             />
           </div>
-          <label>
-            YouTube URL or video ID
-            <div className="row">
-              <div className="inputIcon">
-                <Video />
+          {!youtube && (
+            <>
+              <label>
+                MP4 recording
                 <input
-                  value={video}
-                  placeholder="Paste a YouTube link"
-                  onChange={(e) => {
-                    videoSet(e.target.value)
-                    inspectSet(null)
-                    startSet('0:00:00')
-                    endSet('')
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      inspect()
+                  type="file"
+                  accept="video/mp4,.mp4"
+                  required
+                  onChange={(e) => fileSet(e.target.files[0])}
+                />
+              </label>
+              <small>
+                Play the recording privately in Endwise. Only silent frames go to OpenAI.
+              </small>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={linked}
+                  onChange={(ev) => {
+                    setLinked(ev.target.checked)
+                    if (!ev.target.checked) {
+                      inspectSet(null)
+                      videoSet('')
+                      startSet('0:00:00')
+                      endSet('')
                     }
                   }}
-                  required
                 />
+                Use a matching YouTube link for playback
+              </label>
+            </>
+          )}
+          {(youtube || linked) && (
+            <label>
+              YouTube URL or video ID
+              <div className="row">
+                <div className="inputIcon">
+                  <Video />
+                  <input
+                    value={video}
+                    placeholder="Paste a YouTube link"
+                    onChange={(e) => {
+                      videoSet(e.target.value)
+                      inspectSet(null)
+                      startSet('0:00:00')
+                      endSet('')
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && auth.inspect && video) {
+                        e.preventDefault()
+                        inspect()
+                      }
+                    }}
+                    required
+                  />
+                </div>
+                <button type="button" disabled={!auth.inspect || !video.trim()} onClick={inspect}>
+                  <Search />
+                  Inspect
+                </button>
               </div>
-              <button type="button" onClick={inspect}>
-                <Search />
-                Inspect
-              </button>
-            </div>
-          </label>
+            </label>
+          )}
           {info && (
             <div className="notice">
               <strong>{info.title}</strong>
@@ -162,24 +204,6 @@ export function Analyze({ close, auth, created }) {
                 {!info.chapters.length && 'No chapter timestamps in description.'}
               </div>
             </div>
-          )}
-          {!youtube && (
-            <>
-              {' '}
-              <label>
-                Matching MP4 recording
-                <input
-                  type="file"
-                  accept="video/mp4,.mp4"
-                  required
-                  onChange={(e) => fileSet(e.target.files[0])}
-                />
-              </label>
-              <small>
-                Use the same timeline as YouTube. Only silent frames are sent to OpenAI. Upload
-                recordings you have permission to share.
-              </small>
-            </>
           )}
           <div className="grid2">
             <label>
@@ -257,8 +281,8 @@ export function Analyze({ close, auth, created }) {
                 quickLimit +
                 ' model requests including retries.'
               : quality === 'Fast'
-                ? 'Separate broom, execution and timing checks. A full game can require hundreds of requests.'
-                : 'Five or more observations per shot, plus an audit. This is the slowest and most expensive option.'}{' '}
+                ? 'Separate broom and execution checks. A full game can require hundreds of requests.'
+                : 'More frames per delivery and an independent audit of uncertain grades. A full game can require hundreds of requests.'}{' '}
             API charges apply. Select a chapter to limit the range.
           </div>
           {missing && (
@@ -403,7 +427,76 @@ export function Fix({ g, end, close, action }) {
     </Modal>
   )
 }
-export function Job({ job, action, game }) {
+export function AttachRecording({ game, revision, auth, attach, close }) {
+  const [file, setFile] = useState(null)
+  const [busy, set] = useState('')
+  const [error, fail] = useState('')
+  const [stream, setStream] = useState(time(game.config.start))
+  const [recording, setRecording] = useState(time(game.config.start))
+  const upload = useRef({})
+  async function submit(ev) {
+    ev.preventDefault()
+    try {
+      fail('')
+      const streamTime = seconds(stream)
+      const fileTime = seconds(recording)
+      const id = await uploadRecording(file, auth, upload, set)
+      set('Checking recording…')
+      await attach({ revision, upload: id, streamTime, fileTime })
+      close()
+    } catch (err) {
+      fail(err.message)
+    } finally {
+      set('')
+    }
+  }
+  return (
+    <Modal title="Continue with MP4" close={() => !busy && close()}>
+      <form onSubmit={submit}>
+        <fieldset disabled={!!busy}>
+          <p>
+            Use the same game and camera layout. The recording replaces YouTube playback for the
+            club. Saved shots and grades stay in place.
+          </p>
+          <label>
+            MP4 recording
+            <input
+              type="file"
+              accept="video/mp4,.mp4"
+              required
+              onChange={(ev) => setFile(ev.target.files[0])}
+            />
+          </label>
+          <strong>Match one moment in both recordings</strong>
+          <small>
+            Use equal times for a full copy. If the file begins at the start of the selected draw,
+            set MP4 time to 0:00:00. The file must cover every end without cuts.
+          </small>
+          <div className="grid2">
+            <label>
+              Original stream time
+              <input value={stream} onChange={(ev) => setStream(ev.target.value)} required />
+            </label>
+            <label>
+              MP4 time
+              <input value={recording} onChange={(ev) => setRecording(ev.target.value)} required />
+            </label>
+          </div>
+          <small>
+            No analysis starts until you choose Resume. Remaining video checks and grades will use
+            OpenAI.
+          </small>
+          <ErrorLine error={error} />
+          <button className="primary" disabled={!file || !!busy}>
+            {busy || 'Attach recording'}
+          </button>
+        </fieldset>
+      </form>
+    </Modal>
+  )
+}
+
+export function Job({ job, action, game, attach }) {
   const [show, toggle] = useState(false)
   const running = job.status === 'running',
     done = job.status === 'completed'
@@ -430,8 +523,8 @@ export function Job({ job, action, game }) {
             {game.summary?.graded || 0}/{game.summary?.total || 0} graded ·{' '}
             {elapsed > 0 && time(elapsed) + ' · '}
             {job.stats.calls}
-            {job.stats.limit ? ' / ' + job.stats.limit : ''} calls · {job.stats.tokens.toLocaleString()}{' '}
-            reported tokens · {job.stats.hits} cached
+            {job.stats.limit ? ' / ' + job.stats.limit : ''} calls ·{' '}
+            {job.stats.tokens.toLocaleString()} reported tokens · {job.stats.hits} cached
           </small>
           {show &&
             job.stats.byModel?.map((m) => (
@@ -441,6 +534,11 @@ export function Job({ job, action, game }) {
             ))}
         </div>
         <div className="row">
+          {attach && (
+            <button className="primary" onClick={attach}>
+              Continue with MP4
+            </button>
+          )}
           <button onClick={() => toggle(!show)}>
             Log
             <ChevronDown />
@@ -454,6 +552,29 @@ export function Job({ job, action, game }) {
         </div>
       </div>
       <progress value={job.progress} max="1" />
+      {show && !!Object.keys(job.stats.stages || {}).length && (
+        <details open>
+          <summary>Usage by task · tracked requests only</summary>
+          <table>
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>Requests</th>
+                <th>Tokens reported</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(job.stats.stages).map(([key, stage]) => (
+                <tr key={key}>
+                  <td>{key.replaceAll('_', ' ')}</td>
+                  <td>{stage.calls}</td>
+                  <td>{stage.tokens.toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      )}
       {show && <pre>{job.log.join('\n')}</pre>}
     </section>
   )

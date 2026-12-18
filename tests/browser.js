@@ -1,5 +1,5 @@
 import { chromium } from 'playwright-core'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +8,8 @@ import assert from 'node:assert/strict'
 import { fixture } from './fixture.js'
 const data = mkdtempSync(join(tmpdir(), 'endwise-browser-'))
 process.env.DATA_DIR = data
-const { db, invite, createGame, publish, random, movie, revoke } = await import('../server/store.js')
+const { db, invite, createGame, publish, random, movie, revoke, saveJob } =
+  await import('../server/store.js')
 const game = fixture()
 const admin = 'admin@example.org',
   member = 'guest@example.org',
@@ -104,7 +105,7 @@ try {
   await button('Upload MP4').click()
   await button('Astra').click()
   await page.getByText(/GPT-6.3 Astra reviews silent frames/).waitFor()
-  await page.getByText(/Choose a matching MP4/).waitFor()
+  await page.getByText(/Choose an MP4/).waitFor()
   assert.ok(await button('Start analysis').isDisabled())
   await button('YouTube link').click()
   await button('Classic').click()
@@ -255,7 +256,20 @@ try {
     }),
   )
   await page.reload()
+  await page.waitForFunction(() => window.videoClock === 59)
+  assert.match(await page.locator('.controls a').getAttribute('href'), /t=59s$/)
+  await page.keyboard.press('Shift+ArrowLeft')
+  assert.equal(await page.evaluate(() => window.videoClock), 58)
+  await button('Set start here').click()
+  await page.reload()
+  await page.waitForFunction(() => window.videoClock === 58)
+  await button('Reset start').click()
+  await page.waitForFunction(() => window.videoClock === 59)
+  await page.getByLabel('Start at', { exact: true }).selectOption('Broom')
   await page.waitForFunction(() => window.videoClock === 35)
+  await page.keyboard.press('d')
+  assert.equal(await page.evaluate(() => window.videoClock), 59)
+  await page.getByLabel('Start at', { exact: true }).selectOption('Delivery')
   await page.selectOption('[aria-label="Playback speed"]', '0.5')
   await page.waitForFunction(() => window.rate === 0.5)
   await page.getByText('Measure splits from video').click()
@@ -270,12 +284,118 @@ try {
     await button(label).click()
   }
   await button('Apply timing').click()
-  await page.locator('.stats').getByText('12.2s').waitFor()
-  await page.locator('.stats').getByText('3.4s').waitFor()
+  await page.getByText('Check or correct splits').click()
+  await page.locator('.details').getByText('12.2s', { exact: true }).waitFor()
+  await page.locator('.details').getByText('3.4s', { exact: true }).waitFor()
   await page.keyboard.press('b')
   assert.equal(await page.evaluate(() => window.videoClock), 35)
   await page.keyboard.press('h')
   assert.equal(await page.evaluate(() => window.videoClock), 74)
+  // No video URL is needed. Use real local media with fake, OpenAI-only responses.
+  const mp4 = join(data, 'sheet-two.mp4')
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=blue:size=320x180:rate=3',
+    '-t',
+    '60',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '1',
+    mp4,
+  ])
+  await button('Analyze game').click()
+  await button('Upload MP4').click()
+  await button('Astra').click()
+  await page.fill('dialog [name=title]', 'Private MP4')
+  await page.locator('dialog input[type=file]').setInputFiles(mp4)
+  assert.equal(await page.locator('dialog input[placeholder="Paste a YouTube link"]').count(), 0)
+  await button('Start analysis').click()
+  await page.getByRole('heading', { name: 'Private MP4' }).waitFor()
+  await page.locator('.job.completed').waitFor({ timeout: 45000 })
+  await page.locator('.player video').waitFor()
+  const videoId = new URL(page.url()).searchParams.get('game')
+  const fresh = await (await api('games/' + videoId)).json()
+  assert.equal(fresh.game.config.video, null)
+  assert.equal(fresh.game.summary.graded, 1)
+  assert.equal(fresh.game.ends[0].shots[0].time, '0:00:21')
+  assert.deepEqual(
+    fresh.job.stats.byModel.map((x) => x.model),
+    ['gpt-6.3-astra'],
+  )
+  assert.ok(!fresh.job.stats.stages.splits && !fresh.job.stats.stages.release)
+  assert.equal(await page.locator('.player a[href*=youtube], .player iframe').count(), 0)
+  await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 21) < 0.1)
+  const stalled = createGame(
+    {
+      ...game.config,
+      upload: undefined,
+      source: 'youtube',
+      title: 'Paused second draw',
+      start: 8658,
+      end: 9718,
+      modelProfile: 'neon-astra',
+    },
+    admin,
+  )
+  stalled.ends = [
+    {
+      number: 1,
+      direction: 'Away',
+      start: 8658,
+      end: 8718,
+      shots: [
+        {
+          ...game.ends[0].shots[0],
+          status: 'graded',
+          at: 8685,
+          deliveryStart: 8680,
+          callConfirmed: true,
+        },
+      ],
+    },
+  ]
+  stalled.scout = [{ number: 1, start: 8658, end: 8718 }]
+  publish(stalled)
+  saveJob(stalled.id, {
+    status: 'interrupted',
+    kind: 'analysis',
+    options: {},
+    progress: 0.2,
+    stats: { calls: 50, hits: 0, tokens: 1500 },
+    log: [],
+    message: 'Paused',
+  })
+  await page.goto(base + '/?game=' + stalled.id)
+  await button('Continue with MP4').click()
+  await page.locator('dialog input[type=file]').setInputFiles(mp4)
+  await button('Attach recording').click()
+  await page.getByText(/MP4 must cover all detected ends/).waitFor()
+  await page.getByLabel('MP4 time').fill('0:00:00')
+  await button('Attach recording').click()
+  await page
+    .getByText(/MP4 attached/)
+    .first()
+    .waitFor()
+  await page.waitForFunction(
+    () => Math.abs(document.querySelector('video')?.currentTime - 21) < 0.1,
+  )
+  const linked = await (await api('games/' + stalled.id)).json()
+  assert.equal(linked.game.config.source, 'mp4')
+  assert.equal(linked.game.config.video, null)
+  assert.equal(linked.job.status, 'interrupted')
+  assert.equal(linked.game.config.mediaOffset, 8658)
+  assert.equal(linked.game.ends[0].shots[0].at, 8685)
+  assert.match(linked.game.ends[0].shots[0].url, /movie#t=21$/)
+  await button('Resume').click()
+  await page.locator('.job.completed').waitFor()
+  assert.equal((await (await api('games/' + stalled.id)).json()).job.stats.calls, 50)
   await button('Members').click()
   await page.locator('[name=email]').fill(member)
   await button('Invite').click()

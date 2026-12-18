@@ -87,6 +87,10 @@ test('decode a real MP4 and cache a structured OpenAI request, without sending i
     const data = JSON.parse(body)
     assert.ok(data.text.format.strict)
     assert.equal(data.input[0].content.filter((c) => c.type === 'input_image').length, 16)
+    if (data.text.format.name === 'shifted') {
+      assert.equal(data.input[0].content[1].text, '8660.25s')
+      assert.equal(data.model, 'gpt-6.3-astra')
+    }
     return Response.json({
       usage: { total_tokens: 20 },
       output: [{ content: [{ type: 'output_text', text: '{"value":"test"}' }] }],
@@ -99,6 +103,20 @@ test('decode a real MP4 and cache a structured OpenAI request, without sending i
     assert.equal(res.data.value, 'test')
   }
   assert.deepEqual(stats, { tokens: 20, calls: 1, hits: 1 })
+  // A trimmed file at t=2 must still be labelled t=8660 on the analysis clock.
+  const shifted = {
+    ...g,
+    config: {
+      ...g.config,
+      source: 'mp4',
+      video: null,
+      modelProfile: 'neon-astra',
+      mediaOffset: 8658,
+    },
+  }
+  const ask = client(shifted, new AbortController().signal, () => {}, stats)
+  await ask('shifted', schema, 'test', { ...clip, start: 8660, end: 8668 })
+  assert.equal(stats.calls, 2)
 })
 const rating = { rock: 1, grade: '75', confidence: 'High', why: 'test', min: null, max: null }
 const card = { summary: 'test', strengths: 'test', improvements: 'test' }
@@ -124,6 +142,7 @@ function fake() {
       broom: { called: 'Draw', callCategory: 'Draw', evidence: 'test', confidence: 'Med' },
       execution: {
         actual: 'Draw',
+        deliveryStart: 22.5,
         category: 'Draw',
         before: null,
         after: null,
@@ -137,8 +156,7 @@ function fake() {
         back: 3.5,
         hog: 13,
       },
-      splits: { back: 3.4, hog: 13.2 },
-      release: { back: 3.4, hog: null },
+
       grade: { grades: [rating] },
       audit: { ...rating, grade: '50' },
       tie: rating,
@@ -177,6 +195,8 @@ test('job lock, cancellation, recovery, standard audit, no scoreboard and separa
   const { job, game } = store.load(g.id)
   assert.equal(job.status, 'completed', job.message)
   assert.equal(game.summary.score, null)
+  assert.equal(game.ends[0].shots[0].deliveryStart, 22.5)
+  assert.equal(game.ends[0].shots[0].time, '0:00:21')
   assert.equal(game.ends[0].shots[0].disagreement, true)
   assert.equal(game.ends[0].shots[0].grade, 75)
   assert.equal(game.summary.confidence.Low, 1)
@@ -224,7 +244,7 @@ test('overlapping Neon observations preserve order, checks and the prior deliver
         if (clip.end === 27) await new Promise((resolve) => setTimeout(resolve, 15))
         active--
       }
-      if (name === 'execution' && clip.start === 61) data.deliveredTeam = 'Red'
+      if (name === 'execution' && clip.start === 57) data.deliveredTeam = 'Red'
       if (name === 'grade') data.grades = [1, 2, 3].map((rock) => ({ ...rating, rock }))
       return result
     })
@@ -553,4 +573,29 @@ test('changing model profiles for a saved review keeps original observations and
   assert.match(requests[1], /gemini-4-neon/)
   assert.equal(stats.hits, 2)
   assert.equal(store.load(g.id).game.config.modelProfile, 'classic')
+})
+
+test('a missed draw does not trigger another broom read or dedicated timing requests', async () => {
+  const observed = []
+  const g = store.createGame(config, email)
+  const model = fake()
+  await start(g, 'analysis', {}, () => async (name, schema, prompt, clip, ...rest) => {
+    const response = await model(name, schema, prompt, clip, ...rest)
+    if (name === 'execution') {
+      observed.push(name)
+      assert.equal(clip.fps, 1)
+      response.data.actual = 'guard instead of draw'
+      response.data.category = 'Guard'
+      response.data.before = { lying: 'Red', count: 2, guarded: true }
+    }
+    if (name === 'broom') {
+      observed.push(name)
+      assert.match(prompt, /"lying":"Red","count":2/)
+      assert.doesNotMatch(prompt, /guard instead of draw/)
+    }
+    return response
+  })
+  const { job } = store.load(g.id)
+  assert.equal(job.status, 'completed', job.message)
+  assert.deepEqual(observed, ['execution', 'broom'])
 })

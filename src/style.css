@@ -494,6 +494,16 @@ fieldset {
 .details fieldset > * {
   margin: 14px 0;
 }
+.modal input[type='file']::file-selector-button {
+  border: 0;
+  background: #eaf2ff;
+  color: var(--blue);
+  border-radius: 6px;
+  margin-right: 10px;
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
 .modal select {
   width: 100%;
 }
@@ -729,7 +739,7 @@ button.point:hover {
 }
 .stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
 }
 .stats > div,
