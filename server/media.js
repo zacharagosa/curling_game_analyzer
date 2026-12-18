@@ -6,7 +6,10 @@ const run = promisify(execFile)
 export function chapters(description, duration) {
   const times = []
   for (const line of description.split('\n')) {
-    const m = line.match(/(?:^|\s|\[)((?:\d+:)?\d{1,2}:\d\d)(?:\]|\s|$)/)
+    // League descriptions can list local start times before the video chapter markers.
+    const m = line.match(
+      /(?:^|\s|\[)((?:\d+:)?\d{1,2}:\d\d)(?!\s*[ap]\.?m\b)(?:\]|\s|$)/i,
+    )
     if (!m) continue
     let start
     try {

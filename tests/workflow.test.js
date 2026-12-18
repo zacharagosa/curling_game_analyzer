@@ -28,6 +28,19 @@ test('single-use email-bound invitation, password, session revocation', async ()
   assert.equal(store.session(t), undefined)
   assert.equal(store.session(t2), undefined)
 })
+test('league wall-clock times do not mask the second draw chapter', () => {
+  const description = [
+    'Early draw, 6:15 PM: Gandhi vs. Perrotto',
+    'Late draw, 8:30 PM: Aragosa vs. Riedell',
+    'Jump to a draw:',
+    '0:00 - Gandhi vs. Perrotto',
+    '2:24:34 - Aragosa vs. Riedell',
+  ].join('\n')
+  assert.deepEqual(chapters(description, 17989), [
+    { start: 0, name: 'Gandhi vs. Perrotto', end: 8674 },
+    { start: 8674, name: 'Aragosa vs. Riedell', end: 17989 },
+  ])
+})
 test('chapters and split estimates', () => {
   assert.deepEqual(chapters('0:00 First draw\n 2:05:03 - Second draw', 16350), [
     { start: 0, name: 'First draw', end: 7503 },
