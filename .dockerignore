@@ -1,0 +1,7 @@
+*
+!src
+!public
+!server
+!shared
+!package*.json
+!index.html

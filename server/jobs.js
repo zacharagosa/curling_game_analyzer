@@ -1,0 +1,66 @@
+import { list, saveJob, check, publish } from './store.js'
+import { client } from './openai.js'
+import { analyze, strategy } from './pipeline.js'
+export let active = null
+export function recover() {
+  for (const { id, job } of list())
+    if (job?.status === 'running')
+      saveJob(id, { ...job, status: 'interrupted', message: 'Server restarted. Resume to continue.' })
+}
+export function idle() {
+  check(!active, 'Wait for ' + active?.kind + ' to finish.', 409)
+}
+export function cancel(id) {
+  check(active?.id === id, 'No active job here.', 409)
+  active.control.abort()
+}
+export function start(g, kind, options = {}, makeClient = client) {
+  idle()
+  const control = new AbortController(),
+    signal = control.signal
+  const job = {
+    kind,
+    options,
+    status: 'running',
+    progress: 0,
+    stage: 'Queued',
+    message: 'Starting',
+    log: [],
+    stats: { calls: 0, hits: 0, tokens: 0 },
+  }
+  active = { id: g.id, kind, control }
+  const save = () => saveJob(g.id, job)
+  const log = (m) => {
+    job.log.push(new Date().toISOString().slice(11, 19) + ' ' + m)
+    save()
+  }
+  function report(stage, message, progress) {
+    signal.throwIfAborted()
+    Object.assign(job, { stage, message, progress })
+    log(stage + ' · ' + message)
+  }
+  if (kind !== 'strategy') {
+    delete g.strategy
+    publish(g)
+  }
+  save()
+  const ask = makeClient(g, signal, log, job.stats)
+  return (async () => {
+    try {
+      if (kind === 'strategy') await strategy(g, ask, report, job.stats)
+      else await analyze(g, ask, report, options)
+      signal.throwIfAborted()
+      Object.assign(job, { status: 'completed', progress: 1, message: 'Ready for review' })
+    } catch (err) {
+      job.status = signal.aborted ? 'cancelled' : 'failed'
+      job.message = signal.aborted
+        ? 'Cancelled. Completed calls are saved.'
+        : String(err.message)
+            .replaceAll(process.env.OPENAI_API_KEY || '___unused___', '[redacted]')
+            .slice(0, 500)
+    } finally {
+      active = null
+      log(job.message)
+    }
+  })()
+}

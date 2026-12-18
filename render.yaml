@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: endwise-curling
+    runtime: docker
+    plan: standard
+    branch: main
+    numInstances: 1
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
+    disk:
+      name: club-data
+      mountPath: /var/lib/endwise
+      sizeGB: 50
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: MAX_UPLOAD_GB
+        value: "12"
+      - key: STORAGE_GB
+        value: "40"

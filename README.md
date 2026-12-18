@@ -1,0 +1,57 @@
+# Endwise
+
+An invite-only curling video review workspace for one club. Members share the game library. A recording, analysis results and corrections to an end are shared. Individual grade overrides, notes, flags and playback preferences stay in the browser.
+
+## Deploy for the club
+
+The [Render Blueprint](render.yaml) runs a single Node 24 web service behind HTTPS. SQLite, the model cache and MP4s live on one persistent volume. The proposed Standard service and 50 GB disk are **paid**. Check current rates and available storage before deploying. OpenAI usage is billed separately.
+
+1. Sign in to [Render](https://dashboard.render.com/), connect this GitHub repository, choose **New → Blueprint**, and select `main`. Review the service and disk before approving. Keep one instance. The disk, job lock and SQLite database belong to that instance.
+2. Enter `OPENAI_API_KEY` and `YOUTUBE_API_KEY` in the provider's private settings. Use a dedicated OpenAI project with Responses API access, spending alerts and appropriate rate limits. Enable YouTube Data API v3 in Google Cloud and restrict the Google key to that API. YouTube metadata is optional for manual ranges. The app can review exported files without either key.
+3. After the health check passes, use the service's private Shell to create the first administrator. Replace the address with your own.
+   ```sh
+   node server/admin.js invite you@example.org
+   ```
+   On the HTTPS site, select **Activate account** and enter the same email, the private code printed in the shell, and a new password of 12 or more characters. Never paste the code into a public issue or repository. There is no default account, shared password or public registration.
+4. Use **Members → Invite** for verified club members. Send each code privately to the exact address invited, together with the site's URL. The app does not send emails. Possession of the code is the check, so use the club directory to verify each recipient. Invitations expire in 48 hours and work once. Reissuing an invite replaces the old code. **Revoke** invalidates that account's sessions and unused invitations. Already downloaded files cannot be recalled. For a forgotten password use `node server/admin.js reset member@example.org` from the private shell, then deliver the replacement code privately.
+5. Check signed-out access in another browser and run one short clip before sharing the HTTPS URL. A signed-out request to `/api/games` should return 401. If you add a custom domain, set `APP_ORIGIN` to its exact HTTPS origin without a trailing slash. Otherwise Render's `RENDER_EXTERNAL_HOSTNAME` sets the origin. Automatic deployments are off so a push won't interrupt a recording analysis. Redeploy manually from Render.
+
+For another host, build the [Dockerfile](Dockerfile) with BuildKit, mount a persistent disk at `/var/lib/endwise`, set `APP_ORIGIN=https://your-domain` and the two API keys, and route HTTPS to the container's port (3000 by default). Run the admin command inside the running container. Use a reverse proxy allowing at least 8 MiB per request and serving the app at the domain root. Do not expose the raw HTTP port. The entrypoint sets volume permissions, then runs Node as the non-root node user. The service needs outbound HTTPS to api.openai.com and www.googleapis.com. The browser needs YouTube for embedded playback.
+
+## Local development
+
+Requires Node 24.10+, npm, FFmpeg and ffprobe on PATH. Run at the repository root.
+
+```sh
+cp .env.example .env  # on first setup only, enter keys privately
+npm ci
+npm run build
+npm run admin -- invite you@example.org
+npm start
+```
+
+Open the local server on port 3000, then activate the invitation. Rebuild after editing the client. `npm run dev` builds and starts the server. Local HTTP is for development only. Production requires HTTPS and secure cookies.
+
+```sh
+npm test
+npm run smoke  # after building, uses /usr/bin/chromium or CHROMIUM_PATH
+```
+
+Tests use isolated temporary data, synthetic curling records, a generated MP4 and simulated model responses. They make no billable inference calls. They test the workflow and invariants, not recognition accuracy. Never use production data for testing.
+
+## Analyze and review
+
+- Choose **Analyze game**. Paste a public YouTube URL or ID. **Inspect** reads the title, duration and chapter timestamps in the description. Automatically generated chapters are not available through this API. Select a chapter or type a range in h:mm:ss. Use the beginning of the first end for meaningful score and hammer chains. A short clip starting mid-game has no reliable earlier context.
+- Provide an MP4 with the same time origin and layout as the stream. The server does not download from YouTube. It stores the upload, samples frames with FFmpeg, and sends labeled stills, game context and structured analysis requests to OpenAI. Audio is excluded. The player uses YouTube or the member-protected upload. Hiding the app does not make a public YouTube video private.
+- Use recordings the club has permission to process and share. Get appropriate member consent and review provider data policies. OpenAI requests use `store:false`. This option does not guarantee zero provider retention. Members can inspect, download, correct and analyze games, cancel jobs and incur API charges. Only administrators and uploaders can delete games. Local notes and exports are outside server access controls.
+- **Try a short range in Fast first.** A full game may require hundreds of requests and tens of thousands of images, with hours of runtime and significant API charges. Budget alerts may not enforce a hard cap. Check the project's usage page. Standard adds denser timing passes and independent audits. Set `OPENAI_MODELS` to three distinct, comma-separated image and structured-output capable model IDs if your project has different availability. The first is Standard, second Fast, third an alternate. Different models can change results and cache keys.
+- **Cancel** stops future work. An in-flight request may already have been billed. Resume an interrupted job from its saved game. Successful parsed calls are cached per game and exact request. **Fix end** updates the shared score and hammer chain. Save before repairing. Repair and re-grading reuse matching calls. Review warnings and camera detections against the recording before relying on results. Missing scoreboard values stay unknown unless the final overhead view supports a score or a member enters it.
+- **Strategy** uses the server's saved observations. It isolates each decision from its outcome. Prior form shrinks toward 60% with six virtual shots. The one-step win estimates illustrate simplified branches, not a physics simulator. The Club League model is heuristic. Use the end table and chart hint to inspect estimates and residuals.
+- **Export CSV** and **Save JSON** include this browser's overrides. **Load JSON** reads an Endwise export locally in view-only mode. The already-loaded viewer can read JSON offline. Signing in, reloading the site, accessing the club database and YouTube playback require a connection. Clear browser site data on shared devices.
+- Keyboard controls include J/K or down/up for shots, Space to play, left/right to seek five seconds, B/D/H to cue, 1–4 to zoom and Esc to reset.
+
+## Operations
+
+The limit defaults to 12 GiB per recording and 40 GiB of total reserved video space. Change `MAX_UPLOAD_GB` and `STORAGE_GB` to fit your disk, leaving room for SQLite, its WAL and model cache. Uploads use 8 MiB chunks. Abandoned partial uploads expire after 24 hours. Each saved game retains its recording until deletion. Schedule secure, consistent backups of the entire data directory, including SQLite journal files and MP4s, with the service stopped or via atomic volume snapshots. Test restoration on an isolated instance. Rotate provider keys privately.
+
+Sessions use opaque, HttpOnly, SameSite=Strict cookies with a seven-day lifetime. The server stores session and invitation digests and salted scrypt password hashes. Login throttling is per email and network address. Only enable `TRUST_PROXY=1` behind a trusted proxy that appends the actual client IP to X-Forwarded-For and blocks direct connections. Keep FFmpeg, Node and the base image patched.

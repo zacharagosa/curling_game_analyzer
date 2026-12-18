@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+.env*
+!.env.example
+*.sqlite*
+*.log
+*.mp4
+*.mov
+*.mkv

@@ -1,0 +1,130 @@
+import { chromium } from 'playwright-core'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { once } from 'node:events'
+import assert from 'node:assert/strict'
+import { fixture } from './fixture.js'
+const data = mkdtempSync(join(tmpdir(), 'endwise-browser-'))
+process.env.DATA_DIR = data
+const { db, invite, createGame, publish, random, movie, revoke } = await import('../server/store.js')
+const game = fixture()
+const admin = 'admin@example.org',
+  member = 'guest@example.org',
+  password = random()
+const g = createGame({ ...game.config, title: game.title }, admin)
+g.ends = game.ends
+publish(g)
+writeFileSync(movie(g.config.upload), 'fake movie bytes')
+const server = spawn(process.execPath, ['server/index.js'], {
+  env: {
+    ...process.env,
+    NODE_ENV: 'test',
+    PORT: '0',
+    APP_ORIGIN: '',
+    HOST: '127.0.0.1',
+    OPENAI_API_KEY: '',
+    YOUTUBE_API_KEY: '',
+    RENDER_EXTERNAL_HOSTNAME: '',
+    SECURE_COOKIE: '',
+  },
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
+let browser
+try {
+  const [output] = await once(server.stdout, 'data')
+  const base = 'http://127.0.0.1:' + String(output).trim().split(' ').at(-1)
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium' })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+  const errors = []
+  page.setDefaultTimeout(6000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.route('https://www.youtube.com/**', (route) => route.abort())
+  await page.goto(base)
+  const button = (name) => page.getByRole('button', { name, exact: true }).first()
+  const api = async (path, opts) => page.request.fetch(base + '/api/' + path, opts)
+  const headers = { 'X-Endwise': '1' }
+  const url = 'games/' + g.id
+  for (const path of ['games', 'members', url, url + '/movie', url + '/json', url + '/csv'])
+    assert.equal((await api(path)).status(), 401)
+  await button('Activate account').click()
+  await page.fill('[name="email"]', admin)
+  await page.fill('[name="code"]', invite(admin, true))
+  await page.fill('[name="password"]', password)
+  await page.locator('.primary').click()
+  await page.getByText('Wednesday League', { exact: true }).first().waitFor()
+
+  await page.locator('.fallback').waitFor()
+  const shot = page.locator('.shot[aria-current=true]')
+  assert.equal(await shot.getAttribute('data-seq'), '1')
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: join(process.env.SCREENSHOTS, 'review.png') })
+  await page.keyboard.press('j')
+  assert.equal(await shot.getAttribute('data-seq'), '2')
+  await button('Go to end 2 rock 12').click()
+  assert.equal(await shot.getAttribute('data-seq'), '28')
+  await button('Swings').click()
+  await page.locator('.shot').first().click()
+  await button('Players').click()
+  assert.equal(await page.locator('.sidebar table').count(), 2)
+  await button('Shots').click()
+  await button('25%').click()
+  const download = page.waitForEvent('download')
+  await button('Export CSV').click()
+  assert.match(readFileSync(await (await download).path(), 'utf8'), /"Mostly missed","25"/)
+  await button('Fix end').click()
+  await page.selectOption('dialog select[aria-label=End]', '1')
+  await page.selectOption('[name=points]', '3')
+  await button('Save corrections').click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal((await (await api(url + '/json')).json()).ends[1].entering[0], 3)
+  await button('Analyze game').click()
+  await page.locator('[placeholder="Paste a YouTube link"]').fill('https://youtu.be/abcdefghijk')
+  await page.keyboard.press('Enter')
+  await page.getByText(/needs YOUTUBE_API_KEY/).waitFor()
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page
+    .locator('[type=file]')
+    .setInputFiles({
+      name: 'review.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(game)),
+    })
+  await page.getByText(/View only/).waitFor()
+  assert.equal(await button('Mark reviewed').count(), 0)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  if (process.env.SCREENSHOTS)
+    await page.screenshot({ path: join(process.env.SCREENSHOTS, 'mobile.png'), fullPage: true })
+  await button('Close file').click()
+  await button('Members').click()
+  await page.locator('[name=email]').fill(member)
+  await button('Invite').click()
+  const code = await page.locator('code').innerText()
+  await page.keyboard.press('Escape')
+  await button('Sign out').click()
+  await button('Sign in').waitFor()
+  assert.equal((await api('games')).status(), 401)
+  const post = (path, body) => api(path, { method: 'POST', headers, data: body })
+  assert.equal((await post('login', { email: member, password, code })).status(), 200)
+  assert.equal((await api('members')).status(), 403)
+  assert.equal((await api(url, { headers, method: 'DELETE' })).status(), 403)
+  assert.equal((await api(url + '/movie', { headers: { Range: 'bytes=0-5' } })).status(), 206)
+  assert.equal((await api('uploads', { method: 'POST', data: { size: 100 } })).status(), 403)
+  const { id } = await (await post('uploads', { size: 100 })).json()
+  const put = async (offset) =>
+    api('uploads/' + id + '?offset=' + offset, { method: 'PUT', headers, data: Buffer.alloc(50) })
+  assert.equal((await put(0)).status(), 200)
+  assert.equal((await put(0)).status(), 409)
+  assert.equal((await put(50)).status(), 200)
+  revoke(member)
+  assert.equal((await api(url + '/movie')).status(), 401)
+  assert.deepEqual(errors, [])
+  console.log('Browser and HTTP checks passed')
+} finally {
+  await browser?.close()
+  server.kill()
+  db.close()
+  rmSync(data, { recursive: true })
+}
