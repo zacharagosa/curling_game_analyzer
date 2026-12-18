@@ -1,3 +1,4 @@
+import { readShots } from '../shared/import.js'
 import http from 'node:http'
 import { createReadStream, statSync, appendFileSync, rmSync } from 'node:fs'
 import { extname, join } from 'node:path'
@@ -22,7 +23,7 @@ import {
 } from './store.js'
 import { inspect, probe } from './media.js'
 import { start, cancel, idle, recover, active } from './jobs.js'
-import { teams, videoId, quickLimit } from '../shared/curling.js'
+import { teams, videoId, quickLimit, slotTeam } from '../shared/curling.js'
 
 const prod = process.env.NODE_ENV === 'production'
 const secure = prod || process.env.SECURE_COOKIE === '1'
@@ -229,6 +230,22 @@ const server = http.createServer(async (req, res) => {
           job: job && { ...job, log: undefined },
         })),
       })
+    if (post && p === '/api/import') {
+      const { csv: source, title } = z
+        .object({ csv: z.string().max(2000000), title: z.string().trim().min(1).max(150) })
+        .parse(JSON.parse((await body(req, 2500000)).toString()))
+      let parsed
+      try {
+        parsed = readShots(source)
+      } catch (err) {
+        check(false, err.message)
+      }
+      idle()
+      const g = createGame({ ...parsed.config, title }, user.email)
+      Object.assign(g, { ends: parsed.ends, imported: true, strategy: parsed.strategy })
+      publish(g)
+      return send({ id: g.id })
+    }
     if (post && p === '/api/games') {
       const c = cfg.parse(await json())
       idle()
@@ -307,6 +324,75 @@ const server = http.createServer(async (req, res) => {
       saveJob(id, null)
       return send()
     }
+    if (action === 'delivery') {
+      const row = z
+        .object({
+          number: z.int().min(1).max(g.config.ends),
+          rock: z.int().min(1).max(16),
+          color: team,
+          previous: z.number().nullable(),
+          at: z.int().min(g.config.start).lt(g.config.end),
+          direction: z.enum(['Home', 'Away']).nullable(),
+          called: z.string().trim().min(1).max(400),
+          actual: z.string().trim().min(1).max(400),
+          grade: z
+            .union([z.literal(0), z.literal(25), z.literal(50), z.literal(75), z.literal(100)])
+            .nullable(),
+          back: z.number().positive().max(30).nullable(),
+          hog: z.number().positive().max(60).nullable(),
+        })
+        .parse(data)
+      check(g.config.quality === 'Quick', 'Use Fix end for this game.')
+      let e = g.ends.find((e) => e.number === row.number)
+      if (!e && row.previous === null) {
+        e = {
+          number: row.number,
+          shots: [],
+          partial: true,
+          points: null,
+          source: 'unknown',
+          direction: null,
+          start: row.at,
+          observedHammer: null,
+        }
+        g.ends.push(e)
+        g.ends.sort((a, b) => a.number - b.number)
+        g.timelineVersion = 1
+      }
+      check(e, 'Choose an observed end.')
+      const prev = e.shots.find((x) => x.at === row.previous)
+      check(row.previous === null || prev, 'Shot changed. Refresh and try again.')
+      check(!e.shots.some((s) => s !== prev && s.rock === row.rock), 'That rock is already assigned.')
+      check(
+        !g.ends.some((end) => end.shots.some((s) => s !== prev && s.at === row.at)),
+        'That delivery time is taken.',
+      )
+      check(
+        e.shots.every((s) => s === prev || s.rock == null || s.rock < row.rock === s.at < row.at),
+        'Rock numbers must follow delivery order.',
+      )
+      check(
+        !e.hammer || slotTeam(e.hammer, row.rock) === row.color,
+        'Color and rock conflict. Confirm the hammer in Fix end first.',
+      )
+      const { number, previous, direction, ...shot } = row
+      if (direction) e.direction = direction
+      const target = prev || {}
+      if (!prev) e.shots.push(target)
+      Object.assign(target, shot, {
+        provisional: false,
+        confidence: 'Med',
+        status: 'confirmed',
+        depth: 'Member confirmed',
+        reviewed: true,
+        far: row.hog == null ? null : row.at + row.hog,
+        why: row.grade == null ? '' : 'Member grade',
+      })
+      e.shots.sort((a, b) => a.at - b.at)
+      delete g.strategy
+      publish(g)
+      return send()
+    }
     if (action === 'fix') {
       const patch = z
         .object({
@@ -314,19 +400,21 @@ const server = http.createServer(async (req, res) => {
           hammer: team.nullable(),
           points: z.int().min(-8).max(8).nullable(),
           shift: z.int().min(-15).max(15),
+          direction: z.enum(['Home', 'Away']).nullable().optional(),
         })
         .parse(data)
       const e = g.ends.find((e) => e.number === patch.number)
       check(e, 'End not found.')
+      if (patch.direction !== undefined) e.direction = patch.direction
       const delta = patch.shift - (e.shift || 0)
       check(
-        e.shots.every((s) => s.rock + delta >= 1 && s.rock + delta <= 16),
+        e.shots.every((s) => s.rock == null || (s.rock + delta >= 1 && s.rock + delta <= 16)),
         'Shift would remove a delivery. Re-align instead.',
       )
-      for (const s of e.shots) s.rock += delta
+      for (const s of e.shots) if (s.rock != null) s.rock += delta
       if (e.points !== patch.points) e.source = patch.points == null ? 'unknown' : 'manual'
       Object.assign(e, { hammerOverride: patch.hammer, points: patch.points, shift: patch.shift })
-      delete g.strategy
+      if (!g.strategy?.imported) delete g.strategy
       publish(g)
       return send()
     }
@@ -335,11 +423,14 @@ const server = http.createServer(async (req, res) => {
       check(['failed', 'cancelled', 'interrupted'].includes(job?.status), 'No resumable job.')
       start(g, job.kind, job.options)
     } else if (action === 'strategy') {
-      check(g.summary.total, 'Analyze deliveries first.')
+      check(
+        g.ends.some((e) => e.shots.some((s) => s.rock != null && !s.provisional)),
+        'Confirm rock numbers before generating decisions.',
+      )
       start(g, 'strategy')
     } else if (action === 'repair') {
       check(
-        g.config.quality !== 'Quick',
+        g.config.quality !== 'Quick' && !g.imported,
         'Quick reviews can be corrected manually. Use Fast for per-shot repairs.',
       )
       const options = z

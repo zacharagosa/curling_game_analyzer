@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Video, ArrowRight, Search, ChevronDown, RefreshCw, Info } from 'lucide-react'
 import { Modal, api, Choose, Dot, ErrorLine, result } from './common'
 import { videoId, time, seconds, teams, quickLimit } from '../shared/curling'
@@ -234,7 +234,7 @@ export function Analyze({ close, auth, created }) {
           <div className="notice">
             <Info />{' '}
             {quality === 'Quick'
-              ? 'Video review with approximate timings. Player grades require 16 consistent deliveries per end. Up to ' +
+              ? 'Video review with approximate timings. Partial clips can be reviewed and corrected. Player assignment requires a known rock number. Up to ' +
                 quickLimit +
                 ' model requests including retries.'
               : quality === 'Fast'
@@ -295,6 +295,7 @@ export function Fix({ g, end, close, action }) {
             hammer: d.hammer || null,
             points: d.points === '' ? null : +d.points,
             shift: +d.shift,
+            direction: d.direction || null,
           })
         }}
       >
@@ -320,6 +321,14 @@ export function Fix({ g, end, close, action }) {
           </label>
         </div>
         <label>
+          Target house
+          <select name="direction" defaultValue={e.direction || ''}>
+            <option value="">Unknown</option>
+            <option>Home</option>
+            <option>Away</option>
+          </select>
+        </label>
+        <label>
           Shift slots
           <input type="number" name="shift" min="-15" max="15" defaultValue={e.shift || 0} required />
         </label>
@@ -334,11 +343,13 @@ export function Fix({ g, end, close, action }) {
             : 'No observed color stored'}
         </div>
         <small>
-          Saving updates later scores, hammer and WP, and clears the previous strategy review.
+          {g.imported
+            ? 'Changes update the score and hammer. Original probabilities and imported call ratings are preserved.'
+            : 'Saving updates later scores, hammer and WP, and clears the previous strategy review.'}
         </small>
         <button className="primary full">Save corrections</button>
       </form>
-      {g.config.quality !== 'Quick' && (
+      {!g.imported && g.config.quality !== 'Quick' && (
         <details>
           <summary>Repair with AI</summary>
           <p>Uses saved corrections and cached scans. New calls may incur charges.</p>
@@ -373,29 +384,42 @@ export function Fix({ g, end, close, action }) {
     </Modal>
   )
 }
-export function Job({ job, action }) {
+export function Job({ job, action, game }) {
   const [show, toggle] = useState(false)
   const running = job.status === 'running',
     done = job.status === 'completed'
+  const [now, tick] = useState(Date.now)
+  useEffect(() => {
+    if (!running) return
+    const timer = setInterval(() => tick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [running])
+  const elapsed = Math.floor(
+    (job.elapsed || 0) + (running && job.startedAt ? Math.max(0, now - job.startedAt) / 1000 : 0),
+  )
   return (
-    <section className="panel job">
+    <section className={'panel job ' + job.status}>
       <div className="spread wrap">
         <div>
           <strong>
             {running && <i className="pulse" />}
-            {running ? job.stage : job.kind + ' · ' + job.status}
+            {running ? job.stage : done ? 'Complete' : job.kind + ' · ' + job.status} ·{' '}
+            {Math.round(job.progress * 100)}%
           </strong>{' '}
           · {job.message}
           <small>
+            {game.summary?.graded || 0}/{game.summary?.total || 0} graded ·{' '}
+            {elapsed > 0 && time(elapsed) + ' · '}
             {job.stats.calls}
             {job.stats.limit ? ' / ' + job.stats.limit : ''} calls · {job.stats.tokens.toLocaleString()}{' '}
             reported tokens · {job.stats.hits} cached
           </small>
-          {job.stats.byModel?.map((m) => (
-            <small key={m.model}>
-              {m.model} · {m.input.toLocaleString()} input · {m.output.toLocaleString()} output tokens
-            </small>
-          ))}
+          {show &&
+            job.stats.byModel?.map((m) => (
+              <small key={m.model}>
+                {m.model} · {m.input.toLocaleString()} input · {m.output.toLocaleString()} output tokens
+              </small>
+            ))}
         </div>
         <div className="row">
           <button onClick={() => toggle(!show)}>
@@ -413,5 +437,125 @@ export function Job({ job, action }) {
       <progress value={job.progress} max="1" />
       {show && <pre>{job.log.join('\n')}</pre>}
     </section>
+  )
+}
+
+export function Delivery({ g, shot, selected, close, save }) {
+  const [n, set] = useState(shot.end || selected?.end || g.ends[0]?.number || 1),
+    [error, fail] = useState(''),
+    [busy, working] = useState(false)
+  const end = g.ends.find((e) => e.number === n) || { shots: [] }
+  async function submit(ev) {
+    ev.preventDefault()
+    const d = Object.fromEntries(new FormData(ev.target))
+    try {
+      working(true)
+      await save({
+        ...d,
+        number: n,
+        previous: shot.at ?? null,
+        direction: d.direction || null,
+        at: seconds(d.at),
+        rock: +d.rock,
+        grade: d.grade === '' ? null : +d.grade,
+        hog: d.hog ? +d.hog : null,
+        back: d.back ? +d.back : null,
+      })
+      close()
+    } catch (e) {
+      fail(e.message)
+    } finally {
+      working(false)
+    }
+  }
+  return (
+    <Modal title={shot.at != null ? 'Confirm delivery' : 'Add delivery'} close={close}>
+      <p>
+        This updates the shared game and clears any generated decision review. Confirm the rock number
+        against the recording first.
+      </p>
+      <form onSubmit={submit}>
+        <div className="grid2">
+          <label>
+            End
+            <select value={n} onChange={(ev) => set(+ev.target.value)} disabled={shot.at != null}>
+              {Array.from({ length: g.config.ends }, (_, i) => (
+                <option key={i}>{i + 1}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Rock number
+            <select key={n} name="rock" defaultValue={shot.rock ?? ''} required>
+              <option value="">Select rock</option>
+              {Array.from({ length: 16 }, (_, i) => i + 1).map((r) => (
+                <option key={r} disabled={end.shots.some((s) => s.at !== shot.at && s.rock === r)}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Stone color
+            <select name="color" defaultValue={shot.color || ''} required>
+              <option value="">Choose</option>
+              <option>Red</option>
+              <option>Yellow</option>
+            </select>
+          </label>
+          <label>
+            End target
+            <select key={'side' + n} name="direction" defaultValue={end.direction || ''}>
+              <option value="">Unknown</option>
+              <option>Home</option>
+              <option>Away</option>
+            </select>
+          </label>
+          <label>
+            Delivery time
+            <input
+              name="at"
+              defaultValue={shot.at != null ? time(shot.at) : ''}
+              placeholder="h:mm:ss"
+              required
+            />
+          </label>
+          <label>
+            Grade
+            <select name="grade" defaultValue={shot.grade ?? ''}>
+              <option value="">Ungraded</option>
+              {[0, 25, 50, 75, 100].map((r) => (
+                <option value={r} key={r}>
+                  {r}%
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Called shot
+            <input name="called" defaultValue={shot.called} required />
+          </label>
+          <label>
+            Actual result
+            <input name="actual" defaultValue={shot.actual} required />
+          </label>
+          <label>
+            Back to hog (s)
+            <input type="number" min=".1" step=".1" name="back" defaultValue={shot.back} />
+          </label>
+          <label>
+            Hog to hog (s)
+            <input type="number" min=".1" step=".1" name="hog" defaultValue={shot.hog} />
+          </label>
+        </div>
+        <small>
+          {end.hammer ? end.hammer + ' has hammer.' : 'Hammer unknown.'} Leave unmeasured timings empty.
+        </small>
+        <ErrorLine error={error} />
+        <button className="primary" disabled={busy}>
+          Save delivery
+        </button>
+      </form>
+    </Modal>
   )
 }

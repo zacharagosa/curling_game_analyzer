@@ -1,3 +1,4 @@
+import { restoreTimeline } from '../shared/timeline.js'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, rmSync } from 'node:fs'
 import { resolve, join } from 'node:path'
@@ -116,7 +117,12 @@ export function publish(g) {
 export function load(id) {
   const row = db.prepare('SELECT * FROM games WHERE id=?').get(id)
   check(row, 'Game not found.', 404)
-  return { ...row, game: JSON.parse(row.body), job: JSON.parse(row.job) }
+  const game = JSON.parse(row.body)
+  if (restoreTimeline(game)) {
+    recalculate(game)
+    row.csv = csv(game)
+  }
+  return { ...row, game, job: JSON.parse(row.job) }
 }
 export function saveJob(id, job) {
   db.prepare('UPDATE games SET job=? WHERE id=?').run(JSON.stringify(job), id)

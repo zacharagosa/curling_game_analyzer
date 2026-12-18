@@ -14,7 +14,7 @@ import {
   Info,
 } from 'lucide-react'
 import { usePref, Choose, Dot, wp, delta, pct, split, cls } from './common'
-import { verdict } from '../shared/curling'
+import { verdict, time } from '../shared/curling'
 let youtube
 function yt() {
   if (!youtube)
@@ -35,20 +35,85 @@ function cameras(direction) {
       ? ['', 'TL', 'BR', 'TR']
       : ['', '', '', '']
 }
-export function Player({ s, g, step, offline }) {
+function Measure({ getTime, change, locked }) {
+  const [marks, set] = useState({}),
+    [msg, notify] = useState('')
+  const names = ['Back line', 'Near hog', 'Far hog']
+  function mark(i) {
+    const at = getTime()
+    if (!Number.isFinite(at)) return notify('Wait for the video to load.')
+    set({ ...marks, [i]: at })
+    notify('')
+  }
+  const duration = (i) =>
+    marks[i] != null && marks[i + 1] != null ? Math.round(10 * (marks[i + 1] - marks[i])) / 10 : null
+  const back = duration(0),
+    hog = duration(1)
+  const invalid = (back != null && (back <= 0 || back > 30)) || (hog != null && (hog <= 0 || hog > 60))
+  return (
+    <details className="measure">
+      <summary>Measure splits from video</summary>
+      <small>
+        Pause as the same edge of the stone crosses each line, then mark the video time. Playback speed
+        does not change the measured interval.
+      </small>
+      <div className="row wrap">
+        {names.map((name, i) => (
+          <button key={name} onClick={() => mark(i)}>
+            {name} {marks[i] != null && time(marks[i]) + '.' + Math.floor((marks[i] % 1) * 10)}
+          </button>
+        ))}
+      </div>
+      <div className="spread wrap">
+        <span>
+          Back → Hog <b>{split(back)}</b> · Hog → Hog <b>{split(hog)}</b>
+        </span>
+        <div className="row">
+          <button
+            onClick={() => {
+              set({})
+              notify('')
+            }}
+          >
+            Clear marks
+          </button>
+          <button
+            className="primary"
+            disabled={locked || invalid || (back == null && hog == null)}
+            onClick={() => {
+              const changeSet = {}
+              if (back != null) changeSet.back = back
+              if (hog != null) changeSet.hog = hog
+              change(changeSet)
+              notify('Saved locally. The original splits are in the shot details.')
+            }}
+          >
+            Apply timing
+          </button>
+        </div>
+      </div>
+      <small role="status">{invalid ? 'Check the order and spacing of the marks.' : msg}</small>
+    </details>
+  )
+}
+export function Player({ s, g, step, offline, change, locked, selection }) {
   const [speed, setSpeed] = usePref('speed', 1),
     [view, zoom] = usePref('zoom', 'All 4'),
     [auto, cue] = usePref('cue', true)
   const [local, useLocal] = useState(false),
     [error, fail] = useState(false),
-    [playing, play] = useState(false)
+    [playing, play] = useState(false),
+    [clock, setClock] = useState(s?.at || 0),
+    [targetSide, setTargetSide] = usePref('target:' + g.id, {})
   const frame = useRef(),
     media = useRef(),
     player = useRef(),
     target = useRef(0)
-  const corner = cameras(s?.direction)[views.indexOf(view)]
+  const side = s?.direction || targetSide[s?.end]
+  const corner = cameras(side)[views.indexOf(view)]
   function jump(at) {
-    target.current = Math.max(0, at)
+    target.current = Math.max(g.config.start, Math.min(g.config.end, at))
+    setClock(target.current)
     if (local && media.current) media.current.currentTime = target.current
     else player.current?.seekTo(target.current, true)
   }
@@ -108,8 +173,15 @@ export function Player({ s, g, step, offline }) {
     }
   }, [g.id, local, !!s])
   useEffect(() => {
-    if (s) jump(s.at - (auto ? 25 : 0))
-  }, [s?.at, auto])
+    if (s) jump(s.at - (auto && !s.marker ? 25 : 0))
+  }, [s?.at, s?.marker, auto, local, selection])
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = local ? media.current?.currentTime : player.current?.getCurrentTime?.()
+      if (Number.isFinite(now)) setClock(Math.floor(now))
+    }, 400)
+    return () => clearInterval(timer)
+  }, [local])
   useEffect(() => {
     if (media.current) media.current.playbackRate = speed
     player.current?.setPlaybackRate(speed)
@@ -171,7 +243,13 @@ export function Player({ s, g, step, offline }) {
         {error ? (
           <div className="fallback">
             Playback unavailable
-            <a href={s.url} target="_blank" rel="noreferrer">
+            <a
+              href={
+                'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + Math.floor(clock) + 's'
+              }
+              target="_blank"
+              rel="noreferrer"
+            >
               Open on YouTube <ExternalLink />
             </a>
             {!local && !offline && g.config.upload && (
@@ -211,11 +289,12 @@ export function Player({ s, g, step, offline }) {
             </button>
           </div>
           <div className="row">
-            <button onClick={() => skip(-5)}>
+            <b className="clock">{time(clock)}</b>
+            <button aria-label="Back 5 seconds" onClick={() => skip(-5)}>
               <RotateCcw />
               5s
             </button>
-            <button onClick={() => skip(5)}>
+            <button aria-label="Forward 5 seconds" onClick={() => skip(5)}>
               <RotateCw />
               5s
             </button>
@@ -240,7 +319,11 @@ export function Player({ s, g, step, offline }) {
               </button>
             ))}
           </div>
-          <a href={s.url} target="_blank" rel="noreferrer">
+          <a
+            href={'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + Math.floor(clock) + 's'}
+            target="_blank"
+            rel="noreferrer"
+          >
             YouTube <ExternalLink />
           </a>
         </div>
@@ -251,7 +334,25 @@ export function Player({ s, g, step, offline }) {
             Auto-cue −25s
           </label>
         </div>
-        {!corner && view !== views[0] && <small>Direction unknown. Showing all cameras.</small>}
+        {!s.marker && !offline && !error && (
+          <Measure
+            key={s.at}
+            getTime={() => (local ? media.current?.currentTime : player.current?.getCurrentTime())}
+            change={change}
+            locked={locked}
+          />
+        )}
+        {!s.direction && !s.marker && (
+          <div className="row wrap">
+            <small>Target for end {s.end}</small>
+            <Choose
+              items={['Home', 'Away']}
+              value={side}
+              set={(v) => setTargetSide({ ...targetSide, [s.end]: v })}
+            />
+            {!side && <small>Choose a target for camera zoom.</small>}
+          </div>
+        )}
         {!offline && g.config.upload && (
           <button
             className="link"
@@ -290,20 +391,27 @@ function House({ board, title }) {
     </div>
   )
 }
-export function Detail({ s, g, patch, change, offline, locked, fix }) {
+export function Detail({ s, g, patch, change, offline, locked, fix, confirmShot }) {
   if (!s) return null
-  const decision = g.strategy?.decisions[s.seq]
+  const decision = g.strategy?.decisions?.[s.seq]
+  const end = g.ends.find((e) => e.number === s.end)
   return (
     <section className="panel details">
       <div className="spread">
         <div>
           <small>
-            End {s.end} · Rock {s.rock} · {s.time}
+            End {s.end} · {s.rock ? 'Rock ' + s.rock : 'Unconfirmed clip'} · {s.time}
           </small>
           <h2>
             <Dot team={s.team} />
             {s.player}
           </h2>
+          <small>
+            {s.teamRock ? 'Team rock ' + s.teamRock + ' · ' : ''}
+            {s.entering ? 'Entering ' + s.entering.join('–') + ' · ' : ''}
+            {end.hammer ? end.hammer + ' hammer · ' : ''}
+            {s.direction ? 'To ' + s.direction : 'Target unknown'}
+          </small>
         </div>
         <div className="rating">
           <b>{pct(s.grade)}</b>
@@ -312,6 +420,9 @@ export function Detail({ s, g, patch, change, offline, locked, fix }) {
       </div>
       <div className="row wrap">
         {[
+          s.provisional && 'Provisional',
+          s.timingFlag && 'Check split',
+          s.timingEdited && 'Split corrected',
           s.hammer && 'Hammer',
           s.color && 'Stream label: ' + s.color,
           s.stick && 'Verify rock',
@@ -342,21 +453,24 @@ export function Detail({ s, g, patch, change, offline, locked, fix }) {
           </div>
         ))}
       </div>
-      <div className="grid2 house">
-        <House title="House before" board={s.before} />
-        <House title="House after" board={s.after} />
-      </div>
+      {(s.before || s.after) && (
+        <div className="grid2 house">
+          <House title="House before" board={s.before} />
+          <House title="House after" board={s.after} />
+        </div>
+      )}
       <h4 title="0 Missed · 25 Mostly missed · 50 Partial · 75 Mostly made · 100 Made">
         Execution rating <Info />
       </h4>
       <p>
-        {s.why} {s.min != null && s.max != null ? 'Plausible range ' + s.min + '–' + s.max + '%.' : ''}
+        {s.why || s.evidence || 'No execution notes available.'}{' '}
+        {s.min != null && s.max != null ? 'Plausible range ' + s.min + '–' + s.max + '%.' : ''}
       </p>
       {decision && (
         <>
           <h4>Strategy call · {decision.rating}</h4>
           <p>{decision.reason}</p>
-          <p>Miss plan · {decision.miss}</p>
+          {decision.miss && <p>Miss plan · {decision.miss}</p>}
           {decision.alternative && <p>Alternative · {decision.alternative}</p>}
         </>
       )}
@@ -364,6 +478,11 @@ export function Detail({ s, g, patch, change, offline, locked, fix }) {
       {!offline && (
         <fieldset disabled={locked}>
           {locked && <small>Wait for the current job to finish before editing.</small>}
+          {g.config.quality === 'Quick' && (
+            <button className="primary" onClick={confirmShot}>
+              {s.provisional ? 'Confirm delivery & rock' : 'Correct delivery'}
+            </button>
+          )}
           <h4>Override grade</h4>
           <div className="row wrap">
             {[0, 25, 50, 75, 100].map((v) => (
@@ -373,6 +492,67 @@ export function Detail({ s, g, patch, change, offline, locked, fix }) {
             ))}
             <button onClick={() => change({ grade: undefined })}>Clear</button>
           </div>
+          <details>
+            <summary>Check or correct splits</summary>
+            <p>
+              Estimates from the recording. Original back to hog {split(s.originalBack)}, hog to hog{' '}
+              {split(s.originalHog)}. Corrections are local and leave grades unchanged.
+            </p>
+            <form
+              key={s.at + '-' + s.back + '-' + s.hog + '-' + s.timingFlag}
+              onSubmit={(ev) => {
+                ev.preventDefault()
+                const data = new FormData(ev.target)
+                const get = (k) => (data.get(k) === '' ? null : Number(data.get(k)))
+                const back = get('back'),
+                  hog = get('hog')
+                change({
+                  back: back === s.originalBack ? undefined : back,
+                  hog: hog === s.originalHog ? undefined : hog,
+                  timingFlag: data.has('flag'),
+                })
+                ev.target.parentElement.open = false
+              }}
+            >
+              <div className="grid2">
+                <label>
+                  Back to hog (s)
+                  <input
+                    name="back"
+                    type="number"
+                    min=".1"
+                    max="30"
+                    step=".1"
+                    defaultValue={s.back ?? ''}
+                  />
+                </label>
+                <label>
+                  Hog to hog (s)
+                  <input
+                    name="hog"
+                    type="number"
+                    min=".1"
+                    max="60"
+                    step=".1"
+                    defaultValue={s.hog ?? ''}
+                  />
+                </label>
+              </div>
+              <label>
+                <input name="flag" type="checkbox" defaultChecked={s.timingFlag} />
+                Flag split for review
+              </label>
+              <div className="row">
+                <button>Save splits</button>
+                <button
+                  type="button"
+                  onClick={() => change({ back: undefined, hog: undefined, timingFlag: undefined })}
+                >
+                  Restore splits
+                </button>
+              </div>
+            </form>
+          </details>
           <details>
             <summary>Edit call / note</summary>
             <form
@@ -415,10 +595,10 @@ export function Detail({ s, g, patch, change, offline, locked, fix }) {
       <details>
         <summary>Timing passes, WP detail & camera guide</summary>
         <p>
-          {s.depth} · {s.direction || 'Unknown'} target · {s.shooter}
+          {s.depth} · {s.direction || 'Unknown'} target {s.shooter && ' · ' + s.shooter}
         </p>
         <p>
-          {s.evidence} · Original result: {s.original || '—'}
+          {s.evidence} {s.original && ' · Original result ' + s.original}
         </p>
         {s.passes?.map((x, i) => (
           <small key={i}>

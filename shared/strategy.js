@@ -1,14 +1,7 @@
-import { teams, mean, sum } from './curling.js'
+import { teams, mean, sum, shotType as category } from './curling.js'
 export const ratings = ['Good', 'Defensible', 'Questionable', 'Poor']
-export const phase = (s) => (s.rock <= 5 ? 'Free guard' : s.rock <= 12 ? 'Middle' : 'Late')
-const category = (s) =>
-  /hit|peel|take.?out|runback/i.test(s.called)
-    ? 'Hit'
-    : /guard/i.test(s.called)
-      ? 'Guard'
-      : /draw|freeze|tap/i.test(s.called)
-        ? 'Draw'
-        : 'Other'
+export const phase = (s) =>
+  s.rock == null ? 'Unassigned' : s.rock <= 5 ? 'Free guard' : s.rock <= 12 ? 'Middle' : 'Late'
 function margin(s) {
   if (!s.entering || !s.team) return 'Unknown'
   const n = (s.entering[0] - s.entering[1]) * (s.team === 'Red' ? 1 : -1)

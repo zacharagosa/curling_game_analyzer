@@ -24,6 +24,8 @@ export function start(g, kind, options = {}, makeClient = client) {
     options,
     status: 'running',
     progress: 0,
+    startedAt: Date.now(),
+    elapsed: previous?.elapsed || 0,
     stage: 'Queued',
     message: 'Starting',
     log: previous?.log || [],
@@ -55,8 +57,8 @@ export function start(g, kind, options = {}, makeClient = client) {
         status: 'completed',
         progress: 1,
         message:
-          g.filmReview && !g.ends.length
-            ? 'Video review ready. No complete end passed delivery checks.'
+          g.filmReview && !g.summary.graded
+            ? 'Review ready. Verify clip timings and rock numbers.'
             : 'Ready for review',
       })
     } catch (err) {
@@ -68,6 +70,7 @@ export function start(g, kind, options = {}, makeClient = client) {
             .replaceAll(process.env.GEMINI_API_KEY || '___unused___', '[redacted]')
             .slice(0, 500)
     } finally {
+      job.elapsed += (Date.now() - job.startedAt) / 1000
       active = null
       log(job.message)
     }

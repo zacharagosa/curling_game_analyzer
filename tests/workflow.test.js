@@ -311,3 +311,25 @@ test('Quick covers a full draw despite missing timestamps, with no fabricated re
   assert.equal(game.summary.total, 0)
   assert.equal(game.filmReview.summary, review.summary)
 })
+test('Quick grades a partial clip with a visible broom and leaves identity unknown', async () => {
+  const g = store.createGame(quickConfig, email)
+  const seen = []
+  await start(g, 'analysis', { requestLimit: 3 }, () => async (name, schema, prompt) => {
+    seen.push(name)
+    const data =
+      name === 'section'
+        ? { ...windowData, deliveries: [{ ...windowData.deliveries[0], broom: 'Tap on red stone' }] }
+        : name === 'film_review'
+          ? review
+          : { grades: [{ ...rating, at: 8700 }] }
+    return { data: schema.parse(data), model: 'offline' }
+  })
+  const saved = store.load(g.id)
+  assert.equal(saved.job.status, 'completed', saved.job.message)
+  assert.deepEqual(seen, ['section', 'film_review', 'clip_grades'])
+  const s = saved.game.ends[0].shots[0]
+  assert.equal(s.provisional, true)
+  assert.equal(s.role, null)
+  assert.equal(s.grade, 75)
+  assert.equal(s.confidence, 'Low')
+})

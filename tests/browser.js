@@ -100,7 +100,10 @@ try {
   const created = await createResponse
   assert.equal(created.status(), 200)
   const saved = 'games/' + (await created.json()).id
+  await page.getByText('Second draw', { exact: true }).first().waitFor()
+  await button('Strategy').click()
   await page.getByText('Mixed timing evidence').waitFor()
+  await button('Shots').click()
   const savedReview = await (await api(saved)).json()
   assert.equal(savedReview.job.status, 'completed')
   assert.equal(savedReview.job.stats.calls, 2)
@@ -125,6 +128,19 @@ try {
     'https://www.youtube.com/watch?v=12345678901&t=8674s',
   )
   assert.equal(await button('Export CSV').count(), 0)
+  await button('Add shot').click()
+  await page.selectOption('[name=rock]', '1')
+  await page.selectOption('[name=color]', 'Red')
+  await page.fill('[name=at]', '2:26:30')
+  await page.selectOption('[name=grade]', '75')
+  await page.fill('[name=called]', 'Draw')
+  await page.fill('[name=actual]', 'Top four')
+  await button('Save delivery').click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  await page.locator('.shot').first().waitFor()
+  const manual = await (await api(saved + '/json')).json()
+  assert.equal(manual.summary.assigned, 1)
+  assert.equal(manual.ends[0].shots[0].player, 'Red Lead')
   assert.equal((await api(saved, { method: 'DELETE', headers })).status(), 200)
   await button('Refresh').click()
   await page.locator('.shot').first().waitFor()
@@ -140,6 +156,78 @@ try {
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: join(process.env.SCREENSHOTS, 'mobile.png'), fullPage: true })
   await button('Close file').click()
+  await page.locator('[type=file]').setInputFiles({
+    name: 'source.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      'End,Rock #,Team,Called Shot,Actual Shot,Score (%),Confidence,Clip Time,Clip URL,Call Verdict,Call Reasoning\n1,1,RED,Draw,Guard,25,Low,0:01:00,https://youtu.be/abcdefghijk?t=60,Good,Useful cover',
+    ),
+  })
+  await page.getByText(/Local CSV/).waitFor()
+  page.once('dialog', (d) => d.accept('Imported test recording'))
+  await button('Save to library').click()
+  await page.getByRole('heading', { name: 'Imported test recording' }).waitFor()
+  const sharedLink = page.url()
+  assert.ok(new URL(sharedLink).searchParams.get('game'))
+  await page.goto(base + '/?game=' + g.id)
+  await page.getByRole('heading', { name: 'Wednesday League' }).waitFor()
+  await page.goto(sharedLink)
+  await page.getByRole('heading', { name: 'Imported test recording' }).waitFor()
+  await button('Strategy').click()
+  await page.locator('article').first().waitFor()
+  assert.equal(await page.locator('article').count(), 1)
+  await button('Shots').click()
+  await page.getByText('Check or correct splits').click()
+  await page.fill('input[name=hog]', '13.5')
+  await page.check('input[name=flag]')
+  await button('Save splits').click()
+  await page.getByText('Check splits', { exact: true }).click()
+  assert.equal(await page.locator('.shot').count(), 1)
+  await page.getByRole('button', { name: 'Hits 0' }).click()
+  assert.equal(await page.locator('.shot').count(), 0)
+  await button('Clear filters').click()
+  assert.equal(await page.locator('.shot').count(), 1)
+  // Simulate the iframe clock and prove that slow playback uses media time.
+  await page.route('https://www.youtube.com/iframe_api', (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: `
+    window.YT={Player: class {
+      constructor(el,options){
+        window.videoClock=0
+        queueMicrotask(()=>options.events.onReady())
+      }
+      getCurrentTime(){return window.videoClock}
+      setPlaybackRate(rate){window.rate=rate}
+      seekTo(at){window.videoClock=at}
+      destroy(){}
+    }}
+    window.onYouTubeIframeAPIReady()
+  `,
+    }),
+  )
+  await page.reload()
+  await page.waitForFunction(() => window.videoClock === 35)
+  await page.selectOption('[aria-label="Playback speed"]', '0.5')
+  await page.waitForFunction(() => window.rate === 0.5)
+  await page.getByText('Measure splits from video').click()
+  for (const [label, at] of [
+    ['Back line', 56.6],
+    ['Near hog', 60],
+    ['Far hog', 72.2],
+  ]) {
+    await page.evaluate((value) => {
+      window.videoClock = value
+    }, at)
+    await button(label).click()
+  }
+  await button('Apply timing').click()
+  await page.locator('.stats').getByText('12.2s').waitFor()
+  await page.locator('.stats').getByText('3.4s').waitFor()
+  await page.keyboard.press('b')
+  assert.equal(await page.evaluate(() => window.videoClock), 35)
+  await page.keyboard.press('h')
+  assert.equal(await page.evaluate(() => window.videoClock), 74)
   await button('Members').click()
   await page.locator('[name=email]').fill(member)
   await button('Invite').click()

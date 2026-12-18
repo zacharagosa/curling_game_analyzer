@@ -1,25 +1,62 @@
-import React, { useState } from 'react'
-import { Info, ArrowUpRight, Check, TriangleAlert, Sparkles, PlayCircle } from 'lucide-react'
+import React, { useState, useEffect, useRef } from 'react'
+import { Info, Check, TriangleAlert, Sparkles, PlayCircle } from 'lucide-react'
 import { wp, pct, score, result, delta, split, Choose, Dot, cls, usePref } from './common'
-import { teams, roles } from '../shared/curling'
-export function Chart({ g, s, select }) {
+import { teams, roles, time, shotType, mean } from '../shared/curling'
+export function Chart({ g, s, select, jump }) {
   const [mode, set] = usePref('highlights', 'Big swings'),
     [hover, show] = useState(null)
-  const total = g.config.ends * 16
   const shots = g.ends.flatMap((e) => e.shots)
-  const x = (a) => (((a.end - 1) * 16 + a.rock) / total) * 100
-  const y = (n) => (1 - n) * 100
-  const focus = hover || s
-  let prev = null
+  const count = Math.max(1, g.ends.at(-1)?.number || 0)
+  const x = (a) => (100 * (a.end - 1 + a.rock / 16)) / count,
+    y = (n) => 100 * (1 - n)
+  const selected = hover || s
+  const current = g.ends.find((e) => e.number === selected?.end)
+  const plotted = shots.filter((a) => a.rock != null && a.wpAfter != null)
+  const curves = []
+  for (const e of g.ends) {
+    const left = (100 * (e.number - 1)) / count,
+      right = (100 * e.number) / count
+    let last = left
+    const points = e.shots.filter((a) => a.rock != null && a.wpAfter != null)
+    if (!points.length && e.startWP != null && e.endWP != null)
+      curves.push([left, e.startWP, right, e.endWP, true])
+    for (const a of points) {
+      if (a.wpBefore != null) curves.push([last, a.wpBefore, x(a), a.wpAfter, false])
+      last = x(a)
+    }
+  }
+  const seekEnd = (e) => {
+    if (!e) return
+    if (e.shots.length) select(e.shots[0])
+    else jump(e.start)
+  }
   return (
     <section className="panel chart">
       <div className="spread wrap">
-        <div className="row wrap">
+        <div className="row wrap chart-title">
           <h3>
             <Dot team="Red" />
             Red win probability
           </h3>
-          <span className="chip">Club League</span>
+          <span className="chip">{g.imported ? 'Original CSV' : 'Club League'}</span>
+          {selected && (
+            <b className="chart-focus">
+              E{selected.end}
+              {selected.rock ? ' · R' + selected.rock : ''} · {selected.player} &nbsp;
+              {selected.wpAfter != null ? (
+                <>
+                  {wp(selected.wpBefore)} → {wp(selected.wpAfter)}{' '}
+                  <span className={selected.wpa >= 0 ? 'positive' : 'negative'}>
+                    {delta(selected.wpa)}
+                  </span>
+                </>
+              ) : current?.startWP != null ? (
+                'Entering ' + wp(current.startWP)
+              ) : (
+                'Unconfirmed'
+              )}
+            </b>
+          )}
           <span className="hint" tabIndex="0">
             How it’s calculated <Info />
             <span>
@@ -29,89 +66,108 @@ export function Chart({ g, s, select }) {
             </span>
           </span>
         </div>
-        <Choose items={['Big swings', 'Skips', 'None']} value={mode} set={set} />
+        {!!plotted.length ? (
+          <Choose items={['Big swings', 'Skips', 'None']} value={mode} set={set} />
+        ) : (
+          <small>Dashed line · end estimates only</small>
+        )}
       </div>
       <div className="plot" onMouseLeave={() => show(null)}>
-        {[0, 50, 100].map((v) => (
-          <div key={v} className="horizontal" style={{ top: v + '%' }}>
-            <span>{100 - v}%</span>
+        {[0, 25, 50, 75, 100].map((v) => (
+          <div key={v} className={'horizontal ' + (v === 50 ? 'half' : '')} style={{ top: v + '%' }}>
+            {v % 50 === 0 && <span>{100 - v}%</span>}
           </div>
         ))}
-        {Array.from({ length: g.config.ends }, (_, i) => (
-          <div
-            key={i}
-            className="vertical"
-            style={{ width: 100 / g.config.ends + '%', left: (i / g.config.ends) * 100 + '%' }}
-          >
-            <span>E{i + 1}</span>
-          </div>
-        ))}
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="lines">
-          {shots.map((a) => {
-            const start = prev && prev.end === a.end ? x(prev) : (((a.end - 1) * 16) / total) * 100
-            prev = a
-            return a.wpAfter != null && a.wpBefore != null ? (
-              <line
-                key={a.seq}
-                vectorEffect="non-scaling-stroke"
-                x1={start}
-                y1={y(a.wpBefore)}
-                x2={x(a)}
-                y2={y(a.wpAfter)}
-                stroke="#2066df"
-                strokeWidth="2.4"
+        {Array.from({ length: count }, (_, i) => {
+          const e = g.ends.find((e) => e.number === i + 1)
+          return (
+            <div
+              key={i}
+              className={'vertical ' + (i + 1 === selected?.end ? 'active-end' : '')}
+              style={{ left: (i * 100) / count + '%', width: 100 / count + '%' }}
+            >
+              <button
+                className="endtick"
+                disabled={!e || (!e.shots.length && e.start == null)}
+                onClick={() => seekEnd(e)}
+              >
+                E{i + 1}
+                {(e?.after || (e?.conceded && e.entering)) && (
+                  <span> · {(e.after || e.entering).join('–')}</span>
+                )}
+              </button>
+            </div>
+          )
+        })}
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="lines" aria-hidden="true">
+          {curves.map(([l, a, r, b, dashed], i) => (
+            <g key={i}>
+              <polygon
+                points={l + ',50 ' + l + ',' + y(a) + ' ' + r + ',' + y(b) + ' ' + r + ',50'}
+                fill={b >= 0.5 ? '#ed62682b' : '#eeb33335'}
               />
-            ) : null
-          })}
-          {prev?.wpAfter != null && g.summary.graded < total && !g.summary.conceded && (
-            <line
-              vectorEffect="non-scaling-stroke"
-              x1={x(prev)}
-              y1={y(prev.wpAfter)}
-              x2="100"
-              y2={y(prev.wpAfter)}
-              stroke="#8395b2"
-              strokeDasharray="5 4"
-              strokeWidth="2"
-            />
-          )}
+              <line
+                x1={l}
+                y1={y(a)}
+                x2={r}
+                y2={y(b)}
+                stroke="#1e3455"
+                strokeWidth="2"
+                strokeDasharray={dashed ? '5 4' : undefined}
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+          ))}
         </svg>
-        {shots
-          .filter((a) => a.wpAfter != null)
-          .map((a) => (
+        {g.ends
+          .filter((e) => !e.shots.some((a) => a.wpAfter != null) && e.endWP != null)
+          .map((e) => (
             <button
-              key={a.seq}
-              aria-label={'Go to end ' + a.end + ' rock ' + a.rock}
-              onFocus={() => show(a)}
-              onBlur={() => show(null)}
-              onPointerEnter={() => show(a)}
-              onClick={() => select(a)}
-              className={cls(
-                'point',
-                a.seq === focus?.seq && 'current',
-                ((mode === 'Big swings' && Math.abs(a.wpa) >= 0.04) ||
-                  (mode === 'Skips' && a.role === 'Skip')) &&
-                  'big',
-              )}
-              style={{ left: x(a) + '%', top: y(a.wpAfter) + '%' }}
+              key={e.number}
+              className="point boundary"
+              style={{ left: (100 * e.number) / count + '%', top: y(e.endWP) + '%' }}
+              title={'End ' + e.number + ' · ' + wp(e.endWP)}
+              onClick={() => seekEnd(e)}
             />
           ))}
+        {plotted.map((a) => (
+          <button
+            key={a.seq}
+            aria-label={'Go to end ' + a.end + ' rock ' + a.rock}
+            onFocus={() => show(a)}
+            onBlur={() => show(null)}
+            onPointerEnter={() => show(a)}
+            onClick={() => {
+              show(null)
+              select(a)
+            }}
+            className={cls(
+              'point',
+              a.seq === selected?.seq && 'current',
+              ((mode === 'Big swings' && Math.abs(a.wpa) >= 0.04) ||
+                (mode === 'Skips' && a.role === 'Skip')) &&
+                'big',
+              a.wpa < 0 ? 'loss' : 'gain',
+            )}
+            style={{ left: x(a) + '%', top: y(a.wpAfter) + '%' }}
+          />
+        ))}
         {hover && (
           <div
             className="tip"
-            style={{ left: Math.max(10, Math.min(90, x(hover))) + '%', top: y(hover.wpAfter) + '%' }}
+            style={{ left: Math.max(12, Math.min(88, x(hover))) + '%', top: y(hover.wpAfter) + '%' }}
           >
             E{hover.end} · R{hover.rock} · {wp(hover.wpAfter)} ({delta(hover.wpa)})
           </div>
         )}
-        {!shots.some((a) => a.wpAfter != null) && (
-          <div className="plotempty">Win probability needs a known score and hammer.</div>
+        {!curves.length && !plotted.length && (
+          <div className="plotempty">Enter the end score and hammer to estimate win probability.</div>
         )}
       </div>
     </section>
   )
 }
-function Leaderboard({ g }) {
+function Leaderboard({ g, filterPlayer }) {
   return teams.map((t) => (
     <section className="block" key={t}>
       <h3>
@@ -131,7 +187,11 @@ function Leaderboard({ g }) {
             .filter((r) => r.team === t)
             .map((r) => (
               <tr key={r.role}>
-                <td>{r.role}</td>
+                <td>
+                  <button className="link" disabled={!r.count} onClick={() => filterPlayer(t, r.role)}>
+                    {r.role}
+                  </button>
+                </td>
                 <td>{r.count}</td>
                 <td>{pct(r.pct)}</td>
                 <td>{delta(r.wpa)}</td>
@@ -141,6 +201,12 @@ function Leaderboard({ g }) {
             ))}
         </tbody>
       </table>
+      {g.ends.some((e) => e.shots.some((s) => s.team === t && !s.role)) && (
+        <small>
+          Unassigned clips are excluded from player averages. Confirm a rock number to assign its
+          position.
+        </small>
+      )}
     </section>
   ))
 }
@@ -156,11 +222,13 @@ function Card({ card: c, review: r }) {
           DQI {c.dqi ?? '—'} · {c.tier}
         </strong>
       </div>
-      <small>
-        {Object.entries(c.counts)
-          .map(([k, n]) => n + ' ' + k)
-          .join(' · ')}
-      </small>
+      <div className="row wrap">
+        {Object.entries(c.counts).map(([k, n]) => (
+          <span key={k} className={'verdict ' + k}>
+            {n} {k}
+          </span>
+        ))}
+      </div>
       <p>{r.summary}</p>
       <p>
         <b>Strengths</b> · {r.strengths}
@@ -230,13 +298,29 @@ function Card({ card: c, review: r }) {
     </div>
   )
 }
-function Strategy({ g, select, offline, locked, generate, job }) {
+function Strategy({ g, select, offline, locked, generate, job, jump }) {
   const [risky, set] = useState(false),
     r = g.strategy
   return (
     <>
+      {g.filmReview && (
+        <div className="block">
+          <h3>Game strategy</h3>
+          <p>{g.filmReview.summary}</p>
+          <small>{g.filmReview.caveat}</small>
+          {g.filmReview.notes.map((note, i) => (
+            <div key={i}>
+              <button className="link" onClick={() => jump(note.at)}>
+                <PlayCircle />
+                {time(note.at)}
+              </button>
+              <p>{note.text}</p>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="block">
-        {!offline && (
+        {!offline && !!g.summary.assigned && !r?.imported && (
           <button disabled={locked || !g.summary.total} className="primary" onClick={generate}>
             <Sparkles />
             {job?.kind === 'strategy' && job.status === 'failed'
@@ -247,9 +331,16 @@ function Strategy({ g, select, offline, locked, generate, job }) {
             strategy review
           </button>
         )}
-        {!r && <p>Evaluate the calls separately from the execution of each shot.</p>}
+        {!r && (
+          <p>
+            {g.summary.assigned
+              ? 'Evaluate the calls separately from execution.'
+              : 'Confirm delivery slots to review individual decisions.'}
+          </p>
+        )}
         {r && (
           <>
+            {r.imported && <strong className="eyebrow">GAME STRATEGY</strong>}
             <h3>{r.theme}</h3>
             <p>{r.overview}</p>
             <small>
@@ -258,20 +349,38 @@ function Strategy({ g, select, offline, locked, generate, job }) {
                 ? 'Scores or hammer unknown. DQI uses phase weighting.'
                 : 'DQI weights leverage and certainty.'}
             </small>
-            <small>
-              {r.usage.calls} calls · {r.usage.tokens} tokens · {r.usage.hits} cached ·{' '}
-              {r.usage.snapshots} snapshots
-            </small>
+            {r.usage && (
+              <small>
+                {r.usage.calls} calls · {r.usage.tokens} tokens · {r.usage.hits} cached ·{' '}
+                {r.usage.snapshots} snapshots
+              </small>
+            )}
           </>
         )}
       </div>
       {r && (
         <>
-          {r.cards.map((c) => (
-            <Card key={c.team} card={c} review={r[c.team]} />
-          ))}
+          {r.imported && !offline && (
+            <div className="block">
+              <details>
+                <summary>Advanced review</summary>
+                <p>
+                  The imported decisions are available below. Generate a fresh review of the saved calls
+                  and pre-shot context with OpenAI. This uses paid requests.
+                </p>
+                <button disabled={locked} onClick={generate}>
+                  Regenerate strategy review
+                </button>
+              </details>
+            </div>
+          )}
+          <div className="strategy-cards">
+            {r.cards.map((c) => (
+              <Card key={c.team} card={c} review={r[c.team]} />
+            ))}
+          </div>
           <div className="block">
-            <h3>End plans & Red WP</h3>
+            <h3>{r.imported ? 'Key calls & Red WP' : 'End plans & Red WP'}</h3>
             {r.ends.map((x) => {
               const e = g.ends.find((e) => e.number === x.number)
               return (
@@ -280,12 +389,14 @@ function Strategy({ g, select, offline, locked, generate, job }) {
                     End {x.number} · {score(e.entering)} · {result(e.points)}
                   </summary>
                   <p>{x.chronology}</p>
-                  {teams.map((t) => (
-                    <p key={t}>
-                      <Dot team={t} />
-                      {x[t]}
-                    </p>
-                  ))}
+                  {teams
+                    .filter((t) => x[t])
+                    .map((t) => (
+                      <p key={t}>
+                        <Dot team={t} />
+                        {x[t]}
+                      </p>
+                    ))}
                   {e.outcomes && (
                     <div className="grid2">
                       {Object.entries(e.outcomes).map(([k, v]) => (
@@ -321,12 +432,12 @@ function Strategy({ g, select, offline, locked, generate, job }) {
                     {wp(s.leverage)} · WPA {delta(s.own)}
                   </small>
                   <p>
-                    {d.caller} · {d.certainty} certainty {d.verified ? ' · Board verified' : ''} · Prior
-                    form {wp(d.form)}
+                    {d.caller} · {d.certainty} certainty {d.verified ? ' · Board verified' : ''}
+                    {d.form != null && ' · Prior form ' + wp(d.form)}
                   </p>
-                  <strong>{d.objective}</strong>
+                  {d.objective && <strong>{d.objective}</strong>}
                   <p>{d.reason}</p>
-                  <p>Miss plan · {d.miss}</p>
+                  {d.miss && <p>Miss plan · {d.miss}</p>}
                   {d.alternative && <p>Alternative · {d.alternative}</p>}
                   {d.ev && (
                     <small>
@@ -348,36 +459,90 @@ export function Sidebar({ g, s, select, tab, switchTab, low, toggle, fix, ...pro
   const [team, setTeam] = useState('All'),
     [end, setEnd] = useState(''),
     [role, setRole] = useState(''),
-    [swing, setSwing] = useState(false)
+    [swing, setSwing] = useState(false),
+    [type, setType] = useState('All'),
+    [timing, setTiming] = useState(false)
   const all = g.ends.flatMap((e) => e.shots)
+  const outcomes = g.ends
+    .filter((e) => e.startWP != null && e.endWP != null && !e.shots.some((s) => s.wpa != null))
+    .sort((a, b) => Math.abs(b.endWP - b.startWP) - Math.abs(a.endWP - a.startWP))
   const list =
     tab === 'Swings'
       ? g.swings.map((n) => all[n - 1])
       : all.filter(
           (a) =>
             (team === 'All' || team === a.team) &&
+            (type === 'All' || shotType(a) === type) &&
+            (!timing || a.timingFlag) &&
             (!end || a.end === +end) &&
             (!role || a.role === role) &&
             (!low || a.confidence === 'Low' || a.disagreement) &&
             (!swing || Math.abs(a.wpa) >= 0.04),
         )
+  const aside = useRef()
+  useEffect(() => {
+    if (tab === 'Shots' && list.length && !list.some((x) => x.seq === s?.seq)) select(list[0], false)
+    if (aside.current) aside.current.scrollTop = 0
+  }, [team, end, role, type, low, timing, swing])
+  useEffect(() => {
+    if (!s || !['Shots', 'Swings'].includes(tab)) return
+    const container = aside.current,
+      row = container.querySelector('[data-seq="' + s.seq + '"]')
+    if (!row) return
+    const top = row.getBoundingClientRect().top - container.getBoundingClientRect().top
+    if (top < 44 || top + row.offsetHeight > container.clientHeight)
+      container.scrollTop += top - container.clientHeight / 2
+  }, [s?.seq, tab])
+  const filtered = team !== 'All' || end || role || low || swing || timing || type !== 'All'
   return (
-    <aside className="panel sidebar">
+    <aside ref={aside} className="panel sidebar">
       <div className="tabs">
         {['Shots', 'Players', 'Swings', 'Strategy'].map((t) => (
-          <button key={t} aria-pressed={t === tab} onClick={() => switchTab(t)}>
+          <button
+            key={t}
+            aria-label={t}
+            aria-pressed={t === tab}
+            onClick={(ev) => {
+              ev.currentTarget.closest('aside').scrollTop = 0
+              switchTab(t)
+            }}
+          >
             {t}
+            {t === 'Shots' ? ' ' + (tab === 'Shots' ? list.length : all.length) : ''}
           </button>
         ))}
       </div>
       {tab === 'Players' ? (
-        <Leaderboard g={g} />
+        <Leaderboard
+          g={g}
+          filterPlayer={(t, p) => {
+            setTeam(t)
+            setRole(p)
+            setEnd('')
+            setType('All')
+            setSwing(false)
+            setTiming(false)
+            if (low) toggle()
+            switchTab('Shots')
+          }}
+        />
       ) : tab === 'Strategy' ? (
         <Strategy g={g} select={select} {...props} />
       ) : (
         <>
           {tab === 'Shots' ? (
             <div className="filters">
+              <div className="row shot-types">
+                {['All', 'Draw', 'Hit', 'Guard', 'Other'].map((k) => (
+                  <button key={k} aria-pressed={k === type} onClick={() => setType(k)}>
+                    {k}
+                    {k === 'All' || k === 'Other' ? '' : 's'}{' '}
+                    <span>
+                      {k === 'All' ? all.length : all.filter((s) => shotType(s) === k).length}
+                    </span>
+                  </button>
+                ))}
+              </div>
               <Choose value={team} set={setTeam} items={['All', ...teams]} />
               <select aria-label="Filter end" value={end} onChange={(e) => setEnd(e.target.value)}>
                 <option value="">All ends</option>
@@ -401,11 +566,59 @@ export function Sidebar({ g, s, select, tab, switchTab, low, toggle, fix, ...pro
                 <input type="checkbox" checked={swing} onChange={() => setSwing(!swing)} />
                 Swings ≥4%
               </label>
+              <label>
+                <input type="checkbox" checked={timing} onChange={() => setTiming(!timing)} />
+                Check splits
+              </label>
+              {filtered && (
+                <div className="spread full filter-summary">
+                  <span>
+                    {list.length} shown · {pct(mean(list.map((x) => x.grade)))} shooting
+                  </span>
+                  <button
+                    className="link"
+                    onClick={() => {
+                      setTeam('All')
+                      setEnd('')
+                      setRole('')
+                      setTiming(false)
+                      setSwing(false)
+                      setType('All')
+                      if (low) toggle()
+                    }}
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
-            <p className="block">Largest changes in Red win probability</p>
+            <>
+              <p className="block">Largest changes in Red win probability</p>
+              {outcomes.map((e) => (
+                <button
+                  key={e.number}
+                  className="end-swing spread full"
+                  onClick={() => (e.shots.length ? select(e.shots[0]) : props.jump(e.start))}
+                >
+                  <span>
+                    End {e.number} · {score(e.after)}
+                    <small>
+                      End estimate · {wp(e.startWP)} → {wp(e.endWP)}
+                    </small>
+                  </span>
+                  <b className={e.endWP >= e.startWP ? 'positive' : 'negative'}>
+                    {delta(e.endWP - e.startWP)}
+                  </b>
+                </button>
+              ))}
+            </>
           )}
-          {!list.length && <p className="block">No matching shots</p>}
+          {!list.length && !(tab === 'Swings' && outcomes.length) && (
+            <p className="block">
+              {tab === 'Swings' ? 'No win probability changes available.' : 'No matching shots'}
+            </p>
+          )}
           {list.map((a, i) => {
             const e = g.ends.find((e) => e.number === a.end)
             return (
@@ -433,19 +646,36 @@ export function Sidebar({ g, s, select, tab, switchTab, low, toggle, fix, ...pro
                 >
                   <span className="number">
                     {tab === 'Swings' ? 'E' + a.end + ' · ' : ''}
-                    {a.rock}
+                    {a.rock ? 'R' + a.rock : 'Clip'}
                   </span>
                   <Dot team={a.team} />
                   <span className="who">
-                    {a.player} {a.reviewed && <Check />}{' '}
+                    {a.called || a.actual || 'Unclear call'} {a.reviewed && <Check />}{' '}
                     {(a.confidence === 'Low' || a.check || a.stick || a.disagreement) && (
                       <TriangleAlert />
                     )}
                     <small>
-                      {a.actual || a.called} · {a.time}
+                      {a.time} · {a.player}{' '}
+                      {a.back != null || a.hog != null
+                        ? ' · ' + split(a.back) + ' / ' + split(a.hog)
+                        : ''}{' '}
+                      {a.timingFlag && ' · Check split'}
                     </small>
                   </span>
-                  <b>{pct(a.grade)}</b>
+                  <b
+                    className={
+                      'grade-pill ' +
+                      (a.grade == null
+                        ? 'ungraded'
+                        : a.grade >= 75
+                          ? 'made'
+                          : a.grade >= 50
+                            ? 'partial'
+                            : 'missed')
+                    }
+                  >
+                    {a.grade == null ? 'Verify' : pct(a.grade)}
+                  </b>
                   <span className={cls('wpa', a.wpa > 0 ? 'positive' : a.wpa < 0 ? 'negative' : '')}>
                     {delta(a.wpa)}
                   </span>

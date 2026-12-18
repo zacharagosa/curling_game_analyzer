@@ -1094,26 +1094,9 @@ td:first-child {
     font-size: 24px;
   }
 }
-.film-review {
-  display: grid;
-  gap: 16px;
-  margin-bottom: 18px;
-  padding: clamp(18px, 3vw, 32px);
-}
-.film-review p {
-  max-width: 92ch;
-}
-.film-review > p:first-of-type {
-  font-size: 16px;
-  color: #112342;
-}
-.film-review .notice {
-  margin: 0;
-  line-height: 1.55;
-}
 .film-note {
   display: grid;
-  grid-template-columns: 100px minmax(0,1fr);
+  grid-template-columns: 100px minmax(0, 1fr);
   gap: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
@@ -1127,7 +1110,533 @@ td:first-child {
 }
 @media (max-width: 580px) {
   .film-note {
-    grid-template-columns: minmax(0,1fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
+}
+
+/* The video, selected shot and review tabs share the first screen. */
+header .shell {
+  padding-block: 10px;
+}
+header .brand {
+  font-size: 23px;
+}
+header .brand img {
+  width: 34px;
+  height: 34px;
+}
+.library {
+  padding-top: 14px;
+}
+.library > .spread:first-child button,
+.library > .spread:first-child select {
+  font-size: 13px;
+  padding: 8px 12px;
+}
+.heading {
+  margin: 16px 0 8px;
+}
+.heading h1 {
+  font-size: 24px;
+}
+.heading p {
+  font-size: 13px;
+}
+.tools {
+  gap: 7px;
+  margin: 10px 0;
+}
+.tools button,
+.tools a,
+.tools .chip,
+.heading .chip,
+.low-filter,
+.score {
+  font-size: 12.5px;
+  padding: 6px 9px;
+}
+.tools a {
+  margin-left: auto;
+}
+.shooting {
+  gap: 6px;
+}
+.metric {
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.metric.red {
+  color: #b42637;
+  background: #ffedef;
+}
+.metric.yellow {
+  color: #855200;
+  background: #fff4d6;
+}
+.metric.high,
+.count-chip,
+.made,
+.Good {
+  color: #096548;
+  background: #e3f7ef;
+}
+.job {
+  margin: 12px 0;
+  padding: 10px 16px;
+  font-size: 13px;
+}
+.job.completed {
+  background: #f1fbf7;
+  border-color: #b3dfcf;
+}
+.job progress {
+  display: block;
+  margin-top: 7px;
+  height: 6px;
+}
+.job.completed progress {
+  accent-color: #169a70;
+}
+.scorecard {
+  margin: 9px 0;
+  padding: 9px 14px;
+  font-size: 13px;
+}
+.chart {
+  margin: 12px 0 15px;
+  padding: 13px 18px;
+}
+.chart h3 {
+  font-size: 15px;
+}
+.chart .chip,
+.chart .choices button,
+.chart-focus {
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.chart-focus,
+.clock,
+.shot,
+.plot {
+  font-variant-numeric: tabular-nums;
+}
+.plot {
+  height: clamp(82px, 10vh, 130px);
+  margin: 14px 9px 27px 38px;
+  font-size: 11px;
+}
+.vertical.active-end {
+  background: #eaf2ff94;
+}
+.endtick {
+  position: absolute;
+  top: 103%;
+  width: 100%;
+  background: transparent;
+  font-size: 11px;
+  border: 0;
+  padding: 3px;
+  gap: 0;
+  color: #526886;
+}
+.endtick span {
+  position: static;
+  width: auto;
+}
+.active-end .endtick {
+  color: var(--blue);
+}
+.horizontal {
+  border-top-style: solid;
+  border-color: #e9edf4;
+}
+.horizontal.half {
+  border-top: 1px dashed #a6b4ca;
+}
+.lines {
+  pointer-events: none;
+}
+button.point {
+  width: 7px;
+  height: 9px;
+  border-color: transparent;
+  background: transparent;
+}
+button.point.big,
+button.point.boundary {
+  width: 9px;
+  height: 9px;
+  border: 1px solid white;
+  background: #19735f;
+}
+button.point.loss.big {
+  background: #e24445;
+}
+button.point.current,
+button.point:hover,
+button.point:focus-visible {
+  background: var(--blue);
+  border: 1.5px solid white;
+  width: 12px;
+  height: 12px;
+}
+.dashboard {
+  grid-template-columns: minmax(0, 1.72fr) minmax(425px, 1fr);
+  gap: 15px;
+}
+.dashboard > div {
+  min-width: 0;
+}
+.controls {
+  padding: 10px 13px;
+  gap: 8px;
+}
+.controls button,
+.controls select {
+  padding: 6px 9px;
+  font-size: 12px;
+}
+.controls a,
+.clock {
+  font-size: 13px;
+}
+.details {
+  margin-top: 14px;
+  gap: 10px;
+}
+.details h2 {
+  font-size: 21px;
+}
+.stats > div {
+  padding: 10px;
+}
+.coverage,
+.return-shot {
+  padding: 12px;
+  margin-top: 12px;
+}
+.coverage .film-note {
+  align-items: center;
+}
+.sidebar {
+  container-type: inline-size;
+}
+.tabs button {
+  padding: 12px 4px;
+  font-size: 13px;
+}
+.filters {
+  gap: 8px;
+  padding: 12px;
+}
+.filters button,
+.filters select,
+.filters label {
+  font-size: 12px;
+}
+.filters button,
+.filters select {
+  padding: 6px 8px;
+}
+.shot-types {
+  width: 100%;
+  gap: 5px;
+}
+.shot-types button {
+  flex: 1;
+  gap: 4px;
+}
+.shot-types span {
+  font-size: 11px;
+  opacity: 0.78;
+}
+.endhead {
+  padding: 8px 12px;
+}
+.shot {
+  padding: 9px 12px;
+  font-size: 13px;
+  gap: 8px;
+}
+.shot small {
+  font-size: 11.5px;
+  white-space: normal;
+}
+.shot .number {
+  font-size: 12px;
+  color: #596b85;
+}
+.shot .wpa {
+  font-size: 12px;
+  width: 48px;
+}
+.grade-pill,
+.verdict {
+  font-size: 12px;
+  padding: 4px 7px;
+  border-radius: 6px;
+}
+.partial,
+.Questionable {
+  color: #915100;
+  background: #fff2d7;
+}
+.missed,
+.Poor {
+  color: #aa273a;
+  background: #ffedef;
+}
+.ungraded,
+.Defensible {
+  background: #e8f0ff;
+  color: #2054ad;
+}
+.end-swing {
+  text-align: left;
+  margin: 6px auto;
+  border: none;
+  border-bottom: 1px solid var(--line);
+}
+.sidebar .block {
+  padding: 14px;
+  gap: 9px;
+  font-size: 13px;
+}
+.sidebar .block p {
+  line-height: 1.48;
+}
+.sidebar .block small {
+  font-size: 12px;
+}
+.sidebar .block details {
+  overflow: auto;
+}
+.sidebar .block > .spread {
+  flex-wrap: wrap;
+}
+.strategy-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.strategy-cards > .block {
+  display: flex;
+  flex-direction: column;
+}
+.strategy-cards > .block + .block {
+  border-left: 1px solid var(--line);
+}
+.strategy-cards .spread {
+  gap: 4px;
+}
+.strategy-cards h3 {
+  font-size: 15px;
+}
+.strategy-cards p {
+  font-size: 12px;
+}
+.strategy-cards .verdict {
+  font-weight: 600;
+  font-size: 11px;
+  padding: 3px 4px;
+}
+.strategy-cards table {
+  font-size: 11px;
+  white-space: normal;
+}
+.strategy-cards th,
+.strategy-cards td {
+  padding: 4px 2px;
+}
+@container (max-width:400px) {
+  .strategy-cards {
+    grid-template-columns: 1fr;
+  }
+  .shot-types button {
+    font-size: 11px;
+    padding-inline: 3px;
+  }
+  .filters label {
+    font-size: 11px;
+  }
+  .filters .choices {
+    width: 100%;
+  }
+  .filters .choices button {
+    flex: 1;
+  }
+  .shot {
+    gap: 6px;
+    padding-inline: 9px;
+  }
+}
+@media (max-width: 1050px) and (min-width: 901px) {
+  .dashboard {
+    grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .dashboard {
+    grid-template-columns: 100%;
+  }
+  .chart {
+    padding: 12px;
+  }
+  .details {
+    margin: 0;
+  }
+  .library > .spread:first-child {
+    gap: 8px;
+  }
+}
+@media (max-width: 700px) {
+  .heading h1 {
+    font-size: 21px;
+  }
+  .clock {
+    margin-right: auto;
+  }
+  .plot {
+    margin-left: 28px;
+  }
+  .endtick span {
+    display: none;
+  }
+  .tools a {
+    margin-left: 0;
+  }
+  .controls .spread {
+    gap: 8px;
+  }
+  .controls .row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chart-title {
+    gap: 5px;
+  }
+  .chart-focus {
+    order: 3;
+    width: 100%;
+    padding: 0;
+  }
+  .library > .spread:first-child select {
+    max-width: 65vw;
+  }
+  .heading .chip,
+  .tools button {
+    font-size: 12px;
+  }
+  .library .choices button {
+    padding-inline: 6px;
+  }
+  .tools,
+  .library > .spread:first-child .row {
+    flex-wrap: wrap;
+  }
+}
+
+.filter-summary {
+  width: 100%;
+  font-size: 12px;
+}
+.coverage p {
+  padding: 4px;
+}
+.heading .score {
+  line-height: 1.2;
+}
+.heading h1 {
+  font-size: 22px;
+}
+.chart .endtick span {
+  margin-left: 3px;
+}
+.chart .endtick {
+  font-weight: 650;
+}
+.shot .who {
+  min-width: 0;
+}
+.shot {
+  scroll-margin-top: 50px;
+}
+@media (min-width: 1200px) {
+  .shell {
+    max-width: 1600px;
+    padding-inline: 2.5%;
+  }
+  .heading {
+    margin-block: 10px;
+  }
+  .metric,
+  .low-filter {
+    font-size: 12px !important;
+    padding-inline: 7px !important;
+  }
+  .heading .dot {
+    height: 8px;
+    width: 8px;
+  }
+  .shooting {
+    max-width: 100%;
+    gap: 5px;
+  }
+  .chart {
+    margin-top: 10px;
+  }
+}
+@media (max-width: 600px) {
+  .metric.overall,
+  .metric.draw,
+  .metric.hit,
+  .metric.high {
+    display: none;
+  }
+  .heading .chip,
+  .heading .low-filter {
+    font-size: 11.5px;
+    gap: 3px;
+    padding: 6px;
+  }
+  .heading .score {
+    padding: 4px 6px;
+  }
+  .heading .row {
+    gap: 5px;
+  }
+  .tools .chip {
+    font-size: 12px;
+  }
+  .library .tools button,
+  .tools a {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .shot-types {
+    flex-wrap: wrap;
+  }
+  .plot {
+    height: 70px;
+  }
+  .tools a {
+    margin-right: 8px;
+  }
+}
+.measure {
+  padding-top: 8px;
+  font-size: 13px;
+}
+.measure > * + * {
+  margin-top: 8px;
+}
+.measure .row button {
+  font-variant-numeric: tabular-nums;
+}
+.eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.09em;
+  color: var(--muted);
 }

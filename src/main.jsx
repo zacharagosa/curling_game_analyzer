@@ -12,15 +12,17 @@ import {
   Trash2,
   FolderOpen,
   Film,
+  ExternalLink,
 } from 'lucide-react'
 import '@fontsource-variable/dm-sans/index.css'
 import './style.css'
 import { Brand, api, Dot, CopyButton, ErrorLine, usePref, pct, score, result, wp } from './common'
 import { Login, Members } from './Login'
-import { Analyze, Job, Fix } from './Forms'
+import { Analyze, Job, Fix, Delivery } from './Forms'
 import { Player, Detail } from './Player'
 import { Chart, Sidebar } from './Review'
-import { teams, csv, editedGame, videoId, time } from '../shared/curling'
+import { readShots, importedReview } from '../shared/import'
+import { teams, csv, editedGame, videoId, time, mean, shotType } from '../shared/curling'
 
 function download(name, body, type) {
   const a = document.createElement('a')
@@ -29,67 +31,71 @@ function download(name, body, type) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 2000)
 }
-function FilmReview({ game: g }) {
-  const review = g.filmReview
-  const videoLink = (at) =>
-    'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + Math.floor(at) + 's'
+function Shooting({ shots, low, toggle }) {
+  const rated = shots.filter((s) => s.grade != null)
   return (
-    <section className="panel film-review">
-      <div className="spread wrap">
-        <h2>Video review</h2>
-        <span className="chip">
-          {review.status} {review.edited && '· Edited'}
-        </span>
-      </div>
-      <p>{review.summary}</p>
-      <div className="notice">{review.caveat}</div>
-      <h3>Moments to review</h3>
-      {review.notes.map((note, i) => (
-        <div className="film-note" key={i}>
-          <a href={videoLink(note.at)} target="_blank" rel="noreferrer">
-            {time(note.at)} ↗
-          </a>
-          <p>{note.text}</p>
-        </div>
-      ))}
-      <details>
-        <summary>Video coverage · {g.sections.length} clips</summary>
-        <p>
-          These are provisional readings from overlapping clips. A changed or reset graphic can be
-          misleading.
-        </p>
-        {g.sections.map((s, i) => (
-          <div className="film-note" key={i}>
-            <a href={videoLink(s.start)} target="_blank" rel="noreferrer">
-              {time(s.start)} ↗
-            </a>
-            <p>
-              {s.scoreboardAtStart} → {s.scoreboardAtEnd}
-            </p>
-          </div>
-        ))}
-      </details>
-      {!g.ends.length && (
-        <p>
-          Player grades are unavailable. No end had 16 consistent deliveries with clear timing,
-          direction and stone colors.
-        </p>
-      )}
-    </section>
+    <div className="row wrap shooting">
+      {[...teams, 'Overall', 'Draw', 'Hit', 'High confidence'].map((t) => {
+        const list = rated.filter((s) =>
+          teams.includes(t)
+            ? s.team === t
+            : t === 'Overall'
+              ? true
+              : t === 'High confidence'
+                ? s.confidence === 'High'
+                : shotType(s) === t,
+        )
+        if (!list.length) return null
+        return (
+          <span className={'chip metric ' + t.toLowerCase().split(' ')[0]} key={t}>
+            {teams.includes(t) && <Dot team={t} />}
+            {t === 'High confidence' ? 'High conf' : t === 'Hit' || t === 'Draw' ? t + 's' : t}{' '}
+            <b>{mean(list.map((s) => s.grade)).toFixed(1)}%</b> ({list.length})
+          </span>
+        )
+      })}
+      <button className="low-filter" onClick={toggle} aria-pressed={low}>
+        Low conf · {shots.filter((s) => s.confidence === 'Low' || s.disagreement).length}
+      </button>
+    </div>
   )
 }
 function Review({ game, offline, user, locked, action, job, revision, notify }) {
   const [tab, setTab] = usePref('tab', 'Shots'),
     [low, setLow] = useState(false),
     [fix, setFix] = useState(null),
-    [seq, set] = useState(1)
+    [scores, showScores] = useState(false),
+    [selection, replay] = useState(0),
+    [seq, set] = useState(1),
+    [anchor, setAnchor] = useState(null),
+    [delivery, editDelivery] = useState(null)
   const [edits, save] = usePref('edits:' + user.email + ':' + game.id + ':' + game.created, {})
-  const g = useMemo(() => editedGame(game, offline ? {} : edits), [game, edits, offline])
+  const g = useMemo(() => {
+    const copy = editedGame(game, offline ? {} : edits)
+    if (copy.strategy?.imported) copy.strategy = importedReview(copy)
+    return copy
+  }, [game, edits, offline])
   const shots = g.ends.flatMap((e) => e.shots),
     s = shots[seq - 1] || shots[0]
+  const cue = anchor ?? (!s ? g.config.start : null)
+  const playback =
+    cue == null
+      ? s
+      : {
+          at: cue,
+          marker: true,
+          url: 'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + Math.floor(cue) + 's',
+        }
+  function jump(at) {
+    if (at == null) return
+    setAnchor(at)
+    document.querySelector('.player')?.scrollIntoView({ block: 'nearest' })
+  }
   function select(a, move = true) {
     if (!a) return
+    setAnchor(null)
     set(a.seq)
+    replay((x) => x + 1)
     if (
       move &&
       (window.innerWidth < 900 ||
@@ -99,22 +105,30 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
   }
   function step(dir) {
     const rows = Array.from(document.querySelectorAll('.shot')).map((el) => +el.dataset.seq)
-    const next =
-      tab === 'Shots' && rows.length
-        ? dir > 0
-          ? rows.find((n) => n > s.seq)
-          : rows.findLast((n) => n < s.seq)
-        : s.seq + dir
+    if (!shots.length) {
+      const markers = g.filmReview?.notes.map((n) => n.at) || []
+      jump(dir > 0 ? markers.find((x) => x > cue) : markers.findLast((x) => x < cue))
+      return
+    }
+    const filtered = ['Shots', 'Swings'].includes(tab)
+    if (filtered && !rows.length && tab === 'Shots') return
+    let next
+    if (anchor != null)
+      next = (dir > 0 ? shots.find((x) => x.at > anchor) : shots.findLast((x) => x.at < anchor))?.seq
+    else if (filtered && rows.length) {
+      const i = rows.indexOf(s.seq)
+      next = i === -1 ? (dir > 0 ? rows[0] : rows.at(-1)) : rows[i + dir]
+    } else next = s.seq + dir
     if (next && shots[next - 1]) {
       select(shots[next - 1], false)
-      const row = document.querySelector('[data-seq="' + next + '"]')
-      if (row) row.closest('aside').scrollTop = row.offsetTop - 160
     }
   }
   function change(patch) {
     const next = { ...edits },
       row = { ...edits[s.at], ...patch }
-    for (const k of Object.keys(row)) if (row[k] === undefined || row[k] === false) delete row[k]
+    const original = game.ends.flatMap((e) => e.shots).find((a) => a.at === s.at)
+    for (const k of Object.keys(row))
+      if (row[k] === undefined || (row[k] === false && !original?.[k])) delete row[k]
     if (Object.keys(row).length) next[s.at] = row
     else delete next[s.at]
     save(next)
@@ -124,47 +138,47 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
     setTab('Shots')
   }
   const summary = g.summary
+  const shownScore = summary.score || summary.lastScore
   return (
     <>
       <section className="heading spread wrap">
         <div>
-          <h1>{g.title}</h1>
+          <div className="row wrap">
+            <h1>{g.title}</h1>
+            {shownScore && (
+              <span className="score" title="Red – Yellow">
+                {!summary.score && !summary.conceded && 'Last seen · '}
+                <Dot team="Red" /> {shownScore[0]} – {shownScore[1]} <Dot team="Yellow" />
+                {summary.conceded && ' · ' + summary.conceded + ' conceded'}
+              </span>
+            )}
+          </div>
           <p>
-            {g.config.red || 'Red'} vs {g.config.yellow || 'Yellow'} · Sheet {g.config.sheet} ·{' '}
-            {new Date(g.config.date || g.created).toLocaleDateString()} · {g.config.quality}
+            {[
+              g.config.channel,
+              g.config.league,
+              g.config.sheet ? 'Sheet ' + g.config.sheet : null,
+              g.config.date ? new Date(g.config.date).toLocaleDateString() : null,
+              g.config.quality,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </p>
         </div>
-        {!!shots.length && (
-          <div className="row wrap">
-            <div className="score">
-              {summary.score ? (
-                <>
-                  <Dot team="Red" />
-                  {summary.score[0]} – {summary.score[1]}
-                  <Dot team="Yellow" />
-                </>
-              ) : (
-                'No scoreboard'
-              )}
-              {summary.conceded && ' · ' + summary.conceded + ' conceded'}
-            </div>
-            {teams.map((t) => (
-              <span key={t} className="chip">
-                <Dot team={t} />
-                {t} {pct(summary.shooting[t])}
-              </span>
-            ))}
-            <button aria-pressed={low} onClick={toggle}>
-              Low conf · {summary.confidence.Low}
-            </button>
-          </div>
-        )}
+        {!!shots.length && <Shooting shots={shots} low={low} toggle={toggle} />}
       </section>
       <div className="row wrap tools">
-        {!!shots.length && summary.graded < g.config.ends * 16 && !summary.conceded && (
-          <span className="chip warning">
-            Partial dataset · {summary.graded}/{g.config.ends * 16}
+        {!!shots.length && (
+          <span className={'chip ' + (summary.pending ? 'warning' : 'count-chip')}>
+            {summary.graded}/{shots.length} graded{' '}
+            {summary.pending ? ' · ' + summary.pending + ' to verify' : ''}
           </span>
+        )}
+        {g.config.quality === 'Quick' && !offline && g.filmReview && (
+          <button disabled={locked} onClick={() => editDelivery({})}>
+            <Plus />
+            Add shot
+          </button>
         )}
         {!!shots.length && !offline && (
           <>
@@ -184,13 +198,18 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
             Export CSV
           </button>
         )}
+        {!!g.ends.length && (
+          <button aria-expanded={scores} onClick={() => showScores(!scores)}>
+            End scores & hammer
+          </button>
+        )}
         {g.config.source === 'youtube' && (
           <a
             href={'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + g.config.start + 's'}
             target="_blank"
             rel="noreferrer"
           >
-            Watch {time(g.config.start)} – {time(g.config.end)} ↗
+            Watch {time(g.config.start)} – {time(g.config.end)} <ExternalLink />
           </a>
         )}
         <button onClick={() => download(g.id + '.json', JSON.stringify(g), 'application/json')}>
@@ -198,12 +217,12 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
           Save JSON
         </button>
       </div>
-      {g.filmReview && <FilmReview game={g} />}
-      {!!g.ends.length && (
-        <details className="scorecard panel">
-          <summary>
-            End scores & hammer · {summary.winner ? summary.winner + ' wins' : score(summary.score)}
-          </summary>
+
+      {scores && !!g.ends.length && (
+        <section className="scorecard panel">
+          <strong>
+            End scores & hammer · {summary.winner ? summary.winner + ' wins' : score(shownScore)}
+          </strong>
           <div className="tablewrap">
             <table>
               <thead>
@@ -253,11 +272,13 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
               </tbody>
             </table>
           </div>
-          <small>{g.method}</small>
-        </details>
+          <small>
+            {g.importNotes} {g.method}
+          </small>
+        </section>
       )}
-      {shots.length > 0 && <Chart g={g} s={s} select={select} />}
-      {!shots.length && g.filmReview ? null : !shots.length ? (
+      {shots.length > 0 && <Chart g={g} s={anchor == null ? s : null} select={select} jump={jump} />}
+      {!shots.length && !g.filmReview ? (
         <section className="panel empty">
           <Film />
           <h2>No graded deliveries yet</h2>
@@ -275,28 +296,77 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
       ) : (
         <div className="dashboard">
           <div>
-            <Player g={g} s={s} offline={offline} step={step} />
+            <Player
+              g={g}
+              s={playback}
+              offline={offline}
+              step={step}
+              change={change}
+              locked={locked}
+              selection={selection}
+            />
+            {anchor != null && s && (
+              <button className="link return-shot" onClick={() => select(s, false)}>
+                Return to selected shot · {s.time}
+              </button>
+            )}
+            {g.filmReview && (
+              <details className="panel coverage">
+                <summary>Video coverage · {g.sections.length} clips</summary>
+                <p>{g.filmReview.caveat}</p>
+                {g.sections.map((v, i) => (
+                  <div className="film-note" key={i}>
+                    <a
+                      href={'https://www.youtube.com/watch?v=' + g.config.video + '&t=' + v.start + 's'}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {time(v.start)} <ExternalLink />
+                    </a>
+                    <p>
+                      {v.scoreboardAtStart} → {v.scoreboardAtEnd}
+                    </p>
+                  </div>
+                ))}
+              </details>
+            )}
             <Detail
               g={g}
               s={s}
               offline={offline}
               locked={locked}
-              patch={edits[s.at]}
+              confirmShot={() => editDelivery(s)}
+              patch={edits[s?.at]}
               change={change}
               fix={() => setFix(s.end)}
             />
           </div>
           <Sidebar
-            {...{ g, s, tab, low, toggle, select, job, offline, locked }}
+            {...{ g, s, tab, low, toggle, select, job, offline, locked, jump }}
             switchTab={setTab}
             fix={setFix}
             generate={() =>
               confirm(
-                'Use OpenAI to review the saved game? Local edits are excluded. API charges apply.',
+                'Generate a new decision review with OpenAI? This replaces the current review, ignores local overrides and can make over ' +
+                  g.summary.assigned +
+                  ' paid requests.',
               ) && action('strategy').catch(notify)
             }
           />
         </div>
+      )}
+      {delivery && (
+        <Delivery
+          g={g}
+          shot={delivery}
+          selected={s}
+          close={() => editDelivery(null)}
+          save={async (d) => {
+            await action('delivery', { ...d, revision })
+            setAnchor(null)
+            setTab('Shots')
+          }}
+        />
       )}
       {fix && (
         <Fix
@@ -316,21 +386,25 @@ function Workspace({ auth, reload }) {
     [current, setCurrent] = useState(null),
     [modal, setModal] = useState(''),
     [file, local] = useState(null),
+    [source, setSource] = useState(null),
     [error, fail] = useState('')
   const picker = useRef(),
     ref = useRef({}),
-    version = useRef(0)
+    version = useRef(0),
+    requested = useRef(new URL(window.location.href).searchParams.get('game'))
   function notify(e) {
     fail(e.message)
   }
   async function refresh(id, force = false) {
+    if (id) requested.current = id
     const v = ++version.current
     const { active, games } = await api('games')
     if (v !== version.current) return
     setList(games)
     busy(active)
     const prev = ref.current
-    const row = games.find((g) => g.id === (id || prev.game?.id)) || games[0]
+    const url = new URL(window.location.href)
+    const row = games.find((g) => g.id === requested.current) || games[0]
     if (!row) {
       ref.current = {}
       setCurrent(null)
@@ -344,12 +418,19 @@ function Workspace({ auth, reload }) {
     ) {
       const next = await api('games/' + row.id)
       if (v !== version.current) return
+      requested.current = row.id
       ref.current = next
+      if (url.searchParams.get('game') !== row.id) {
+        url.searchParams.set('game', row.id)
+        window.history.replaceState(null, '', url)
+      }
       setCurrent(next)
     }
   }
   useEffect(() => {
     refresh().catch(notify)
+  }, [])
+  useEffect(() => {
     const timer = setInterval(
       () => {
         if (navigator.onLine && !document.hidden) refresh().catch(notify)
@@ -376,7 +457,10 @@ function Workspace({ auth, reload }) {
       const f = e.target.files[0]
       if (!f) return
       if (f.size > 20e6) throw Error()
-      const g = JSON.parse(await f.text())
+      const text = await f.text()
+      const isCSV = /\.csv$/i.test(f.name)
+      const g = isCSV ? readShots(text) : JSON.parse(text)
+      setSource(isCSV ? text : null)
       if (
         !g.id ||
         !Number.isInteger(g.config.ends) ||
@@ -390,8 +474,12 @@ function Workspace({ auth, reload }) {
       editedGame(g, {})
       local(g)
       fail('')
-    } catch {
-      fail('Choose a valid Endwise game JSON file.')
+    } catch (err) {
+      fail(
+        /\.csv$/i.test(e.target.files[0]?.name)
+          ? err.message
+          : 'Choose a valid Endwise game JSON file.',
+      )
     } finally {
       e.target.value = ''
     }
@@ -466,10 +554,10 @@ function Workspace({ auth, reload }) {
             )}
           </div>
           <div className="row">
-            <input hidden ref={picker} type="file" accept=".json" onChange={read} />
+            <input hidden ref={picker} type="file" accept=".json,.csv" onChange={read} />
             <button onClick={choose}>
               <FolderOpen />
-              Load JSON
+              Load CSV / JSON
             </button>
             <button className="primary" disabled={locked} onClick={() => setModal('analyze')}>
               <Plus />
@@ -487,7 +575,28 @@ function Workspace({ auth, reload }) {
         )}
         {file && (
           <div className="notice spread">
-            Local JSON · View only<button onClick={() => local(null)}>Close file</button>
+            Local {source ? 'CSV' : 'JSON'} · View only
+            {source && (
+              <button
+                disabled={locked}
+                onClick={async () => {
+                  const title = prompt(
+                    'Save this CSV for everyone in the club library. Game title',
+                    file.title,
+                  )
+                  if (!title?.trim()) return
+                  try {
+                    const { id } = await api('import', 'POST', { csv: source, title })
+                    open(id)
+                  } catch (e) {
+                    notify(e)
+                  }
+                }}
+              >
+                Save to library
+              </button>
+            )}
+            <button onClick={() => local(null)}>Close file</button>
           </div>
         )}
         {active && (active !== id || file) && (
@@ -495,7 +604,7 @@ function Workspace({ auth, reload }) {
             View running job →
           </button>
         )}
-        {job && <Job job={job} action={(op) => action(op).catch(notify)} />}
+        {job && <Job game={game} job={job} action={(op) => action(op).catch(notify)} />}
         {game ? (
           <Boundary key={(file ? 'file:' : 'server:') + game.id}>
             <Review
@@ -511,7 +620,7 @@ function Workspace({ auth, reload }) {
             <p>Analyze a club recording or open a saved game file.</p>
             <button onClick={choose}>
               <FileJson />
-              Choose JSON file
+              Choose CSV or JSON
             </button>
           </section>
         )}

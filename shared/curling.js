@@ -1,9 +1,12 @@
+import { restoreTimeline } from './timeline.js'
 export const quickLimit = 24
 export const teams = ['Red', 'Yellow'],
   roles = ['Lead', 'Second', 'Vice', 'Skip']
 export const other = (t) => (t === 'Red' ? 'Yellow' : t === 'Yellow' ? 'Red' : null)
 export const verdict = (n) =>
-  ['Missed', 'Mostly missed', 'Partial', 'Mostly made', 'Made'][n / 25] || 'Ungraded'
+  n == null
+    ? 'Ungraded'
+    : ['Missed', 'Mostly missed', 'Partial', 'Mostly made', 'Made'][n / 25] || 'Ungraded'
 export const mean = (values) => {
   const v = values.filter(Number.isFinite)
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null
@@ -162,6 +165,8 @@ export function recalculate(game) {
       hammer = null
     }
     priorEnd = e.number
+    if (!score && e.observedScore) score = e.observedScore
+
     if (e.hammerOverride) hammer = e.hammerOverride
     else hammer ||= e.observedHammer
     e.hammer = hammer || null
@@ -184,27 +189,31 @@ export function recalculate(game) {
     e.warning = e.count !== 16 && !e.conceded
     let prev = e.startWP
     for (const s of e.shots) {
-      const team = slotTeam(hammer, s.rock) || s.color || null
-      const role = roles[Math.floor((s.rock - 1) / 4)]
+      const known = Number.isInteger(s.rock) && s.rock >= 1 && s.rock <= 16
+      const team = (known && slotTeam(hammer, s.rock)) || s.color || null
+      const role = known ? roles[Math.floor((s.rock - 1) / 4)] : null
       Object.assign(s, {
         seq: ++seq,
         end: e.number,
         team,
         role,
-        teamRock: Math.ceil(s.rock / 2),
-        player: (team || 'Unknown') + ' ' + role,
-        hammer: hammer ? hammer === team : null,
+        teamRock: known ? Math.ceil(s.rock / 2) : null,
+        player: (team || 'Unknown') + (role ? ' ' + role : ' · Unassigned'),
+        hammer: hammer && team ? hammer === team : null,
         direction: e.direction,
         entering: score,
-        check: !team || !!(s.color && s.color !== team),
-        final: s === e.shots.at(-1) && (s.rock === 16 || e.points != null || !!e.conceded),
+        check: !known || !team || !!(s.color && s.color !== team),
+        final:
+          known &&
+          s === e.shots.at(-1) &&
+          (s.rock === 16 || (!e.partial && e.points != null) || !!e.conceded),
         time: time(s.at),
         url: 'https://www.youtube.com/watch?v=' + game.config.video + '&t=' + Math.floor(s.at) + 's',
         verdict: verdict(s.grade),
       })
       s.endNote = s.final ? e.note : null
-      s.wpBefore = prev
-      if (d != null && hammer) {
+      s.wpBefore = known ? prev : null
+      if (known && d != null && hammer) {
         if (s.rock === 16 && s.before) {
           const previous = e.shots[e.shots.indexOf(s) - 1]
           if (previous?.rock === 15 && !previous.after) {
@@ -220,11 +229,19 @@ export function recalculate(game) {
       } else s.wpAfter = null
       s.wpa = s.wpAfter != null && s.wpBefore != null ? s.wpAfter - s.wpBefore : null
       s.own = s.wpa != null && team ? s.wpa * sign(team) : null
-      s.leverage = e.outcomes ? Math.abs(e.outcomes[1] - e.outcomes[-1]) * (0.5 + s.rock / 16) : null
+      s.leverage =
+        known && e.outcomes ? Math.abs(e.outcomes[1] - e.outcomes[-1]) * (0.5 + s.rock / 16) : null
+      if (s.importedWP) {
+        const { before, after, wpa, own } = s.importedWP
+        Object.assign(s, { wpBefore: before, wpAfter: after, wpa, own })
+        if (s === e.shots[0]) e.startWP = before
+        if (s === e.shots.at(-1)) e.endWP = after
+      }
       prev = s.wpAfter
       shots.push(s)
     }
     if (e.conceded) {
+      e.after ??= e.entering
       e.endWP = Number(e.conceded === 'Yellow')
       if (prev != null) adjust += e.endWP - prev
     }
@@ -234,11 +251,12 @@ export function recalculate(game) {
   const first = game.ends[0]?.startWP,
     end = game.ends.at(-1),
     final = end?.endWP
-  game.method =
-    method +
-    (game.config.quality === 'Quick'
-      ? ' Quick uses overlapping clips. Timings are approximate. Calls and execution are observed together.'
-      : '')
+  game.method = game.imported
+    ? 'The chart preserves the original CSV probabilities and changes. End score corrections do not rewrite those estimates.'
+    : method +
+      (game.config.quality === 'Quick'
+        ? ' Quick uses overlapping clips. Timings are approximate. Calls and execution are observed together.'
+        : '')
   game.sanity = {
     first,
     final,
@@ -249,6 +267,9 @@ export function recalculate(game) {
         : null,
   }
   game.summary = {
+    lastScore: end?.after || end?.entering || null,
+    pending: shots.filter((s) => s.provisional).length,
+    assigned: shots.filter((s) => s.rock != null).length,
     score: game.ends.length ? score : null,
     conceded: end?.conceded,
     winner: end?.conceded
@@ -289,12 +310,16 @@ export function recalculate(game) {
 }
 export function editedGame(game, edits) {
   const g = structuredClone(game)
+  restoreTimeline(g)
   for (const s of g.ends.flatMap((e) => e.shots)) {
     const patch = edits[s.at]
+    if (!Object.hasOwn(s, 'originalBack')) s.originalBack = s.back ?? null
+    if (!Object.hasOwn(s, 'originalHog')) s.originalHog = s.hog ?? null
     if (patch)
-      for (const key of ['grade', 'called', 'actual', 'note', 'reviewed'])
+      for (const key of ['grade', 'called', 'actual', 'note', 'reviewed', 'hog', 'back', 'timingFlag'])
         if (Object.hasOwn(patch, key)) s[key] = patch[key]
-    s.edited = !!patch
+    s.timingEdited = (s.back ?? null) !== s.originalBack || (s.hog ?? null) !== s.originalHog
+    s.edited = !!patch || !!s.importedEdit || !!s.edited
   }
   return recalculate(g)
 }
@@ -306,7 +331,7 @@ function cell(x) {
 }
 export function csv(g) {
   const header =
-    'Seq,End,Rock #,Team,Position,Player,Team Rock #,Hammer,Score Entering,Called Shot (est.),Actual Shot,Verdict,Score (%),Confidence,Back-to-Hog (s),Hog-to-Hog (s),House After,WP Before (%),WP After (%),WPA Red (%),WPA Shooter (%),Leverage,Call Verdict,Call Reasoning,Clip Time,Clip URL,Pass Depth,Execution Reasoning,Note,Reviewed'
+    'Seq,End,Rock #,Team,Position,Player,Team Rock #,Hammer,Score Entering,Called Shot (est.),Actual Shot,Verdict,Score (%),Confidence,Back-to-Hog (s),Hog-to-Hog (s),House After,WP Before (%),WP After (%),WPA Red (%),WPA Shooter (%),Leverage,Call Verdict,Call Reasoning,Clip Time,Clip URL,Pass Depth,Execution Reasoning,Note,Reviewed,Provisional,Evidence,Edited,Original Back-to-Hog (s),Original Hog-to-Hog (s),Check split'
   return [
     header,
     ...g.ends.flatMap((e) =>
@@ -343,10 +368,24 @@ export function csv(g) {
           s.why,
           s.note,
           s.reviewed,
+          s.provisional || false,
+          s.evidence,
+          s.edited,
+          Object.hasOwn(s, 'originalBack') ? s.originalBack : s.back,
+          Object.hasOwn(s, 'originalHog') ? s.originalHog : s.hog,
+          s.timingFlag,
         ]
           .map(cell)
           .join(',')
       }),
     ),
   ].join('\r\n')
+}
+
+export function shotType(s) {
+  const name = s.called || s.actual || ''
+  if (/hit|peel|take.?out|run.?back|raise|double/i.test(name)) return 'Hit'
+  if (/guard/i.test(name)) return 'Guard'
+  if (/draw|freeze|tap/i.test(name)) return 'Draw'
+  return 'Other'
 }
