@@ -17,6 +17,7 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT REFERENCES users(email) ON DELETE CASCADE,expires INTEGER);
  CREATE TABLE IF NOT EXISTS games(id TEXT PRIMARY KEY,owner TEXT,title TEXT,created TEXT,body TEXT,csv TEXT,job TEXT,revision INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS cache(game TEXT REFERENCES games(id) ON DELETE CASCADE,key TEXT,value TEXT,PRIMARY KEY(game,key));
+ CREATE INDEX IF NOT EXISTS cache_request ON cache(key);
  CREATE TABLE IF NOT EXISTS uploads(id TEXT PRIMARY KEY,owner TEXT,size INTEGER,expires INTEGER);
 `)
 export function check(ok, message, status = 400) {

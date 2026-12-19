@@ -14,6 +14,7 @@ import {
   Trash2,
   FolderOpen,
   Film,
+  ScanLine,
   ExternalLink,
 } from 'lucide-react'
 import '@fontsource-variable/dm-sans/index.css'
@@ -25,6 +26,8 @@ import { Player, Detail } from './Player'
 import { Chart, Sidebar } from './Review'
 import { readShots, importedReview } from '../shared/import'
 import { teams, csv, editedGame, videoId, time, mean, shotType } from '../shared/curling'
+
+const Overhead = React.lazy(() => import('./Overhead'))
 
 function download(name, body, type) {
   const a = document.createElement('a')
@@ -578,6 +581,10 @@ function Workspace({ auth, reload }) {
               <FolderOpen />
               Load CSV / JSON
             </button>
+            <button onClick={() => setModal('overhead')}>
+              <ScanLine />
+              Overhead scan
+            </button>
             <button className="primary" disabled={locked} onClick={() => setModal('analyze')}>
               <Plus />
               Analyze game
@@ -668,6 +675,11 @@ function Workspace({ auth, reload }) {
           attach={(data) => action('recording', data)}
           close={() => setModal('')}
         />
+      )}
+      {modal === 'overhead' && (
+        <React.Suspense fallback={<p>Loading scanner…</p>}>
+          <Overhead game={game} close={() => setModal('')} created={open} download={download} />
+        </React.Suspense>
       )}
       {modal === 'members' && <Members user={user} close={() => setModal('')} />}
       {modal === 'analyze' && <Analyze auth={auth} close={() => setModal('')} created={open} />}

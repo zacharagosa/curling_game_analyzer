@@ -1,4 +1,6 @@
 import { modelProfiles, defaultProfile } from '../shared/models.js'
+import { draftSchema, validateDraft } from '../shared/scanDraft.js'
+import { scanEnds } from '../shared/overhead.js'
 import { readShots } from '../shared/import.js'
 import http from 'node:http'
 import { createReadStream, statSync, appendFileSync, rmSync } from 'node:fs'
@@ -120,7 +122,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; frame-ancestors 'none'; script-src 'self' https://www.youtube.com; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'",
+    "default-src 'self'; frame-ancestors 'none'; script-src 'self' https://www.youtube.com; style-src 'self' 'unsafe-inline'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'",
   )
   const send = (v) => res.end(JSON.stringify(v ?? {}))
   try {
@@ -254,6 +256,22 @@ const server = http.createServer(async (req, res) => {
       idle()
       const g = createGame({ ...parsed.config, title }, user.email)
       Object.assign(g, { ends: parsed.ends, imported: true, strategy: parsed.strategy })
+      publish(g)
+      return send({ id: g.id })
+    }
+    if (post && p === '/api/overhead') {
+      const draft = draftSchema.parse(JSON.parse((await body(req, 600000)).toString()))
+      check(draft.video, 'Provide a YouTube link for club playback.')
+      const problem = validateDraft(draft)
+      check(!problem, problem)
+      const { rows, ...config } = draft
+      const ends = scanEnds(rows, config.start)
+      idle()
+      const g = createGame(
+        { ...config, source: 'youtube', quality: 'Overhead', hammer: null },
+        user.email,
+      )
+      g.ends = ends
       publish(g)
       return send({ id: g.id })
     }
@@ -507,7 +525,7 @@ const server = http.createServer(async (req, res) => {
       start(g, 'strategy', { modelProfile: profile })
     } else if (action === 'repair') {
       check(
-        g.config.quality !== 'Quick' && !g.imported,
+        !['Quick', 'Overhead'].includes(g.config.quality) && !g.imported,
         'Quick reviews can be corrected manually. Use Fast for per-shot repairs.',
       )
       const options = z

@@ -37,7 +37,16 @@ export function videoClient(g, signal, log, stats, profile = g.config.modelProfi
       prompt,
     ].join(' ')
     const key = digest(JSON.stringify(['gemini', models, name, part, instructions, json]))
-    const hit = db.prepare('SELECT value FROM cache WHERE game=? AND key=?').get(g.id, key)
+    // A new scan of the same public broadcast can reuse a recent, identical
+    // observation by the same uploader. The key includes the video ID, time
+    // range, fps, models, full prompt and schema. MP4s never use this path.
+    const hit = db.prepare(`
+      SELECT c.value FROM cache c JOIN games g ON g.id=c.game
+      WHERE c.key=? AND (c.game=? OR (
+        g.owner=(SELECT owner FROM games WHERE id=?) AND
+        julianday(g.created) >= julianday('now','-7 days')
+      )) ORDER BY (c.game=?) DESC, g.created DESC LIMIT 1
+    `).get(key, g.id, g.id, g.id)
     if (hit) {
       stats.hits++
       return JSON.parse(hit.value)

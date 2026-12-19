@@ -1,0 +1,158 @@
+dialog:has(.scanner) {
+  width: min(1360px, 96vw);
+  max-height: 96dvh;
+}
+dialog:has(.scan-start) {
+  width: min(560px, 96vw);
+}
+.scanner,
+.scan-start,
+.scan-media,
+.scan-preview,
+.shot-editor,
+.scan-review {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+  align-content: start;
+}
+.scan-start label,
+.shot-editor label:not(.row) {
+  display: grid;
+  gap: 6px;
+}
+.scan-start label input,
+.scan-start label,
+.scanner .grid2 > * {
+  min-width: 0;
+}
+.scanner button,
+.scanner select {
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.scanner .row label,
+.shot-editor label.row {
+  font-size: 13px;
+  font-weight: 540;
+}
+.scanner .row input[type='checkbox'] {
+  margin: 0;
+}
+.scan-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(440px, 1fr);
+  gap: 22px;
+}
+.scan-player {
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: #09162b;
+  overflow: hidden;
+  isolation: isolate;
+}
+.scan-player :is(div, iframe, video) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.scan-preview canvas {
+  width: 100%;
+  background: #152440;
+  border-radius: 8px;
+}
+.scan-preview .calibrating,
+.ice-board svg {
+  cursor: crosshair;
+}
+.scan-list {
+  display: grid;
+  gap: 3px;
+  max-height: 130px;
+  overflow-y: auto;
+}
+.scan-list button {
+  display: grid;
+  grid-template-columns: 12px 1fr 1fr 1.5fr 18px;
+  justify-content: start;
+  text-align: left;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.scan-list button svg {
+  width: 15px;
+  height: 15px;
+}
+.scan-summary,
+.scan-result {
+  padding: 12px;
+  background: #eff5ff;
+  border-radius: 10px;
+  color: #1d457a;
+}
+.scan-result {
+  font-size: 13px;
+  line-height: 1.45;
+}
+.scan-result b {
+  margin-right: 5px;
+}
+.scan-summary {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.scan-summary b {
+  font-size: 19px;
+}
+.scanner .ice-board .link {
+  padding: 0;
+}
+.scanner .ice-board {
+  font-size: 12px;
+}
+.scanner .ice-board svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #f1f5fc;
+  margin: 5px 0;
+  border-radius: 7px;
+}
+.scan-empty {
+  display: grid;
+  text-align: center;
+  gap: 10px;
+  justify-items: center;
+  padding: 50px 30px;
+  border: 1px dashed #ccd7e9;
+  border-radius: 12px;
+}
+.scan-empty svg {
+  width: 38px;
+  height: 38px;
+  color: var(--blue);
+}
+.scan-save {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 135px auto auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 980px) {
+  .scan-workspace,
+  .scan-save {
+    grid-template-columns: 1fr;
+  }
+}
+
+.scan-range {
+  display: grid;
+  grid-template-columns: 1fr 1fr minmax(105px, 0.8fr);
+  gap: 12px;
+}
+.scan-range label {
+  min-width: 0;
+}

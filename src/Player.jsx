@@ -16,13 +16,17 @@ import {
 import { usePref, Choose, Dot, wp, delta, pct, split, cls } from './common'
 import { verdict, time, replayCue } from '../shared/curling'
 let youtube
-function yt() {
+export function yt() {
+  if (window.YT?.Player) return Promise.resolve(window.YT)
   if (!youtube)
     youtube = new Promise((ok, fail) => {
       window.onYouTubeIframeAPIReady = () => ok(window.YT)
       const script = document.createElement('script')
       script.src = 'https://www.youtube.com/iframe_api'
-      script.onerror = fail
+      script.onerror = () => {
+        youtube = null
+        fail()
+      }
       document.head.append(script)
     })
   return youtube

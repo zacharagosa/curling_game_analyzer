@@ -473,6 +473,12 @@ test('Gemini rotates after capacity errors, retries once, honors the cap and cac
   await watch(...args)
   assert.equal(stats.hits, 1)
   assert.equal(stats.calls, 3)
+  const again = (owner, video = quickConfig.video) =>
+    videoClient(store.createGame({ ...quickConfig, video }, owner), controller.signal, () => {}, stats)
+  await again(email)(...args)
+  assert.equal(stats.hits, 2)
+  await assert.rejects(again('another@example.org')(...args), /Request limit reached/)
+  await assert.rejects(again(email, 'Zyx98765432')(...args), /Request limit reached/)
   await assert.rejects(watch('different', ...args.slice(1)), /Request limit reached/)
   assert.equal(attempts.length, 3)
 })

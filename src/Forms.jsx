@@ -392,7 +392,7 @@ export function Fix({ g, end, close, action }) {
         </small>
         <button className="primary full">Save corrections</button>
       </form>
-      {!g.imported && g.config.quality !== 'Quick' && (
+      {!g.imported && !['Quick', 'Overhead'].includes(g.config.quality) && (
         <details>
           <summary>Repair with AI</summary>
           <p>Uses saved corrections and cached scans. New calls may incur charges.</p>
