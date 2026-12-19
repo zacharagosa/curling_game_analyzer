@@ -234,3 +234,26 @@ test('a single same-color departure in the opposite camera anchors the delivery 
     Math.floor(row.departure - 3),
   )
 })
+
+test('a scan link only accepts an exact video ID and a valid media range', async () => {
+  const { scanPreset } = await import('../shared/scanTest.js')
+  const preset = (query) => scanPreset(new URLSearchParams(query))
+  assert.deepEqual(preset('scan=kagGYGfaphk&from=0&to=1546&sheet=4'), {
+    video: 'kagGYGfaphk',
+    start: 0,
+    end: 1546,
+    sheet: 4,
+  })
+  assert.equal(preset('scan=https://example.org&to=1546'), null)
+  assert.equal(preset('scan=kagGYGfaphk&from=1200&to=100'), null)
+  assert.equal(preset('scan=kagGYGfaphk&to=86401'), null)
+})
+test('scan coverage counts distinct sampled seconds even after a seek', async () => {
+  const { scanStats } = await import('../shared/scanTest.js')
+  const stats = scanStats()
+  stats.frame(0.1, false)
+  stats.frame(0.7, true)
+  stats.frame(11.1, false)
+  stats.frame(0.4, true)
+  assert.deepEqual(stats.summary(), { frames: 4, sampledSeconds: 2, iceSeconds: 1, detections: [] })
+})

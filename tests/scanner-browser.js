@@ -1,6 +1,6 @@
 import { chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
@@ -43,7 +43,7 @@ try {
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
   await page.route('https://www.youtube.com/**', (r) => r.abort())
   await page.route('**/fixture.mp4', (r) => r.fulfill({ path: mp4, contentType: 'video/mp4' }))
-  await page.goto(base)
+  await page.goto(base + '/?scan=kagGYGfaphk&from=0&to=1546&sheet=4')
   const post = (data) =>
     page.request.post(base + '/api/overhead', { data, headers: { 'X-Endwise': '1' } })
   assert.equal((await post({})).status(), 401)
@@ -52,7 +52,10 @@ try {
   await page.fill('[name=code]', invite(admin, true))
   await page.fill('[name=password]', random())
   await page.locator('.primary').click()
-  await button('Overhead scan').click()
+  await page.locator('.scan-start').waitFor()
+  assert.match(await page.locator('.scan-start input').first().inputValue(), /kagGYGfaphk$/)
+  assert.equal(await page.getByLabel('Stop', { exact: true }).inputValue(), '0:25:46')
+  assert.equal(await page.locator('.scan-player').count(), 0)
   await page.locator('.scan-start input').first().fill('https://youtu.be/abcdefghijk')
   if (tab) {
     // Mock the player and its clock, but use Chromium's real tab capture and cropTo.
@@ -112,6 +115,14 @@ try {
   await page.getByText('100% preview').waitFor()
   await page.getByText('I checked both boards', { exact: false }).click()
   await page.getByText('Final board · count this end').click()
+  const download = page.waitForEvent('download')
+  await button('Download draft').click()
+  const report = JSON.parse(readFileSync(await (await download).path(), 'utf8'))
+  assert.equal(report.scan.detections.length, 1)
+  assert.ok(report.scan.sampledSeconds >= 6)
+  assert.ok(report.scan.iceSeconds >= 6)
+  assert.ok(!report.scan.detections[0].call)
+  assert.equal(report.rows[0].call, 'Draw to button')
   await page.getByLabel('Scan game title').fill('Test draw')
   if (process.env.SCREENSHOTS)
     await page.screenshot({ path: join(process.env.SCREENSHOTS, 'review-scan.png') })

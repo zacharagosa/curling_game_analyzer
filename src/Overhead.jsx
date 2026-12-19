@@ -17,6 +17,7 @@ import {
 } from '../shared/overhead'
 import { directions, defaultCameras, width, height } from '../shared/vision'
 import { draftSchema, validateDraft } from '../shared/scanDraft'
+import { scanStats } from '../shared/scanTest'
 import { scanPlayback } from './scanPlayback'
 import './overhead.css'
 
@@ -238,11 +239,12 @@ function ShotEditor({ shot, change, remove, replay, hint, number }) {
   )
 }
 
-export default function Overhead({ game, canInspect, close, created, download }) {
+export default function Overhead({ game, preset, canInspect, close, created, download }) {
   const config = game?.config
-  const [link, setLink] = useState(urlFor(config?.video)),
-    [start, setStart] = useState(time(config?.start || 0)),
-    [end, setEnd] = useState(config?.end ? time(config.end) : '')
+  const initial = preset || config
+  const [link, setLink] = useState(urlFor(initial?.video)),
+    [start, setStart] = useState(time(initial?.start || 0)),
+    [end, setEnd] = useState(initial?.end ? time(initial.end) : '')
   const [title, setTitle] = useState(game?.title ? game.title + ' · Overhead' : ''),
     [ends, setEnds] = useState(config?.ends || 8)
   const [info, setInfo] = useState(null)
@@ -260,6 +262,8 @@ export default function Overhead({ game, canInspect, close, created, download })
     [saving, busy] = useState(false)
   const [cal, setCal] = useState(null),
     [reading, read] = useState(null)
+  const stats = useRef(null)
+  if (!stats.current) stats.current = scanStats()
   const frame = useRef(),
     container = useRef(),
     file = useRef(),
@@ -401,7 +405,7 @@ export default function Overhead({ game, canInspect, close, created, download })
     config?.quality === 'Overhead'
       ? game.ends.flatMap((e) => e.shots.map((s) => s.overhead).filter(Boolean))
       : []
-  function insert(data) {
+  function insert(data, automatic = false) {
     const all = latest.current
     if (all.length >= 192) return stop('Draft full. Check for duplicate shots.')
     if (all.some((s) => Math.abs(s.arrival - data.arrival) < 6)) return
@@ -416,6 +420,7 @@ export default function Overhead({ game, canInspect, close, created, download })
       target: null,
       final: false,
     }
+    if (automatic) stats.current.detected(data)
     update([...all, row].sort((a, b) => a.arrival - b.arrival))
     select(row.arrival)
   }
@@ -464,11 +469,12 @@ export default function Overhead({ game, canInspect, close, created, download })
         from: source.from,
         until: source.to ?? Infinity,
         report: (t, boards) => {
+          stats.current.frame(t, !!boards)
           read({ t, boards })
           setStatus('')
         },
         detected: (r) => {
-          insert(r)
+          insert(r, true)
         },
       })
     } catch (err) {
@@ -502,16 +508,25 @@ export default function Overhead({ game, canInspect, close, created, download })
     source.video === config?.video &&
     source.from < config.end &&
     (source.to ?? Infinity) > config.start
+  const linkedSheet = preset && source?.video === preset.video ? preset.sheet : 1
   const draft = source && {
     title: title.trim().slice(0, 150) || 'Overhead scan',
     video: source.video,
     ends,
-    sheet: info?.sheet ?? (sameGame ? config.sheet || 1 : 1),
+    sheet: info?.sheet ?? (sameGame ? config.sheet || 1 : linkedSheet),
     red: sameGame ? config.red || 'Red' : 'Red',
     yellow: sameGame ? config.yellow || 'Yellow' : 'Yellow',
     start: source.from,
     end: source.to || Math.ceil(duration() || rows.at(-1)?.arrival + 10 || 0),
     rows,
+  }
+  const coverage = stats.current.summary()
+  function downloadDraft() {
+    download(
+      'overhead-draft.json',
+      JSON.stringify({ ...draft, scan: coverage }),
+      'application/json',
+    )
   }
   const problem = source && rows.length ? validateDraft(draft) : ''
   async function save() {
@@ -540,6 +555,7 @@ export default function Overhead({ game, canInspect, close, created, download })
               disabled={running || saving}
               onClick={() => {
                 if (rows.length && !confirm('Discard this draft and change video?')) return
+                stats.current = scanStats()
                 setSource(null)
                 bindVideo(null)
                 setReady(false)
@@ -559,6 +575,16 @@ export default function Overhead({ game, canInspect, close, created, download })
               Track red and yellow handles in the two lower cameras of a four-view club stream.
               Review each board before counting points or grading a call.
             </p>
+            {preset &&
+              link === urlFor(preset.video) &&
+              !rows.length &&
+              start === time(preset.start) &&
+              end === time(preset.end) && (
+                <div className="notice">
+                  Sheet {preset.sheet} · {start} – {end} is ready. Choose <b>Load player</b> for
+                  this range.
+                </div>
+              )}
             {!!savedRows.length && !rows.length && (
               <button
                 onClick={() =>
@@ -795,10 +821,24 @@ export default function Overhead({ game, canInspect, close, created, download })
                     )
                   })}
                 </div>
+                {coverage.frames > 0 && (
+                  <small>
+                    {coverage.sampledSeconds} seconds sampled · Possible ice in{' '}
+                    {coverage.iceSeconds} s{' · '}
+                    {coverage.detections.length} automatic detections
+                  </small>
+                )}
                 {!rows.length ? (
                   <div className="scan-empty">
                     <ScanLine />
-                    <h3>Waiting for a delivery</h3>
+                    <h3>
+                      {!running && coverage.frames
+                        ? 'No deliveries detected'
+                        : 'Waiting for a delivery'}
+                    </h3>
+                    {!running && coverage.frames > 0 && (
+                      <button onClick={downloadDraft}>Download scan report</button>
+                    )}
                     <p>
                       Play through the shot until the rocks settle. Check the shooting color, rock
                       number and call after scanning.
@@ -870,13 +910,7 @@ export default function Overhead({ game, canInspect, close, created, download })
                   >
                     {choices(12, 'Ends ·')}
                   </select>
-                  <button
-                    onClick={() =>
-                      download('overhead-draft.json', JSON.stringify(draft), 'application/json')
-                    }
-                  >
-                    Download draft
-                  </button>
+                  <button onClick={downloadDraft}>Download draft</button>
                   <button
                     className="primary"
                     disabled={saving || !!problem || !source.video}

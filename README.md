@@ -36,6 +36,7 @@ Open the local server on port 3000, then activate the invitation. Rebuild after 
 npm test
 npm run smoke  # after building, uses /usr/bin/chromium or CHROMIUM_PATH
 npm run test:scan  # local synthetic video
+node tests/overhead-end.js  # scripted 16-shot end with clear and obscured arrivals
 TEST_REGION_CAPTURE=1 npm run test:scan  # Chromium tab capture with an isolated test player
 ```
 
@@ -56,6 +57,10 @@ Each game runs until the next listed matchup or the end of the recording, so it 
 3. Stop the scan to review. Remove false detections and use **Add arrival here** for misses. Check end numbers, stone colors and target houses. The destination changing sides suggests a new end. A full alternating sequence of 16 can be numbered together. If an observation from the open game matches the time, color and camera, you can accept its rock number and supported call. The old grade is never copied.
 4. Replay the setup to confirm the call independently of the outcome. Correct both diagrams by clicking to add or remove stones. Select **Target** to mark a custom draw or guard on the After diagram. The diagrams always show travel from left to right. Verify all stones in play, including guards or hits outside the frame. Mark both boards checked. Only mark **Final board** after verifying the end is over and before the stones were moved for cleanup.
 5. **Save new game** creates a separate library entry with YouTube playback. The authenticated server validates coordinates and recomputes scores and grades. It saves observations, calls and the link. No video frames or audio are uploaded. **Download draft** saves a local file for **Load scan draft**. Drafts in the dialog are lost on refresh. To continue a saved scan, open it and choose **Continue from saved boards in a new copy**. Subsequent manual score corrections and browser-only overrides are separate from those boards.
+
+To repeat a specific test, append `?scan=VIDEO_ID&from=0&to=1546&sheet=4` to the app URL. Times are seconds on the full stream. Opening this link after sign-in preselects the range. Playback and tab sharing still require the member to start them.
+
+For a field test, **Download draft** includes a local `scan` section with the automatic detections before corrections, the number of frames examined and distinct media seconds sampled in this session. The ice counter uses a brightness threshold and cannot confirm that the rink was unobstructed. **Download scan report** is available after sampling if there were no detections. No images or audio are included. Compare the automatic rows to independently reviewed deliveries for missed and extra shots. A confirmed final board and the intended shot calls are needed to check the score and execution grades.
 
 The YouTube Data API supplies metadata. Direct cross-origin iframe pixels are unavailable to Endwise. The tab-sharing flow requests a video-only stream, crops it to the player before attaching it to a video element, and processes only the lower half. It stops if that crop cannot be established. A blocked or black player, overlays, shadows, sweepers, perspective, timing jumps and clipped houses can cause missing or false detections. There is no paid fallback. Regular **Analyze game** and optional strategy reviews still use paid providers.
 

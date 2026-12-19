@@ -1,3 +1,4 @@
+import { scanPreset } from '../shared/scanTest'
 import { profileLabel } from '../shared/models'
 import { metrics, needsPhase } from '../shared/strategy'
 import React, { useState, useEffect, useRef, useMemo } from 'react'
@@ -401,10 +402,11 @@ function Review({ game, offline, user, locked, action, job, revision, notify }) 
 }
 function Workspace({ auth, reload }) {
   const { user } = auth
+  const [preset] = useState(() => scanPreset(new URL(location.href).searchParams))
   const [list, setList] = useState([]),
     [active, busy] = useState(null),
     [current, setCurrent] = useState(null),
-    [modal, setModal] = useState(''),
+    [modal, setModal] = useState(preset ? 'scan-link' : ''),
     [file, local] = useState(null),
     [source, setSource] = useState(null),
     [error, fail] = useState('')
@@ -449,6 +451,11 @@ function Workspace({ auth, reload }) {
     }
   }
   useEffect(() => {
+    if (preset) {
+      const url = new URL(location.href)
+      for (const key of ['scan', 'from', 'to', 'sheet']) url.searchParams.delete(key)
+      history.replaceState(null, '', url)
+    }
     refresh().catch(notify)
   }, [])
   useEffect(() => {
@@ -676,10 +683,11 @@ function Workspace({ auth, reload }) {
           close={() => setModal('')}
         />
       )}
-      {modal === 'overhead' && (
+      {(modal === 'overhead' || modal === 'scan-link') && (
         <React.Suspense fallback={<p>Loading scanner…</p>}>
           <Overhead
-            game={game}
+            game={modal === 'scan-link' ? undefined : game}
+            preset={modal === 'scan-link' ? preset : null}
             canInspect={auth.inspect}
             close={() => setModal('')}
             created={open}
