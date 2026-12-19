@@ -41,6 +41,12 @@ TEST_REGION_CAPTURE=1 npm run test:scan  # Chromium tab capture with an isolated
 
 Tests use isolated temporary data, synthetic curling records, a generated MP4 and simulated model responses. They make no billable inference calls. They test the workflow and invariants, not recognition accuracy. Never use production data for testing.
 
+## Choose a full game
+
+In **Analyze game** or **Overhead scan**, paste a YouTube link and click **Inspect**. Choose a matchup under **Full games** to fill the start and stop times. A timestamped link preselects the game containing that timestamp. With a plain link, the first game is selected by default. You can edit either time before starting.
+
+Each game runs until the next listed matchup or the end of the recording, so it can include time between draws. The chapter menu keeps the individual YouTube timestamps available. When a feed skips end numbers, a chapter can cover several ends. If no matchup or draw markers are recognizable, use the chapter menu or set the times manually. Inspection uses YouTube metadata and makes no model calls.
+
 ## Overhead scan (beta)
 
 **Overhead scan** works without model keys. It runs during playback and makes zero inference requests. For an existing YouTube game, select it in the library and open **Overhead scan**. Use **Try a saved shot** to test about one minute around a known delivery. For a new draw, enter its link, start and stop times on the full stream clock, and the first end number. Use club footage you have permission to analyze.

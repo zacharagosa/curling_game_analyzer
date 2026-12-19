@@ -27,6 +27,21 @@ export function chapters(description, duration) {
   }
   return times.map((c, i) => ({ ...c, end: times[i + 1]?.start ?? duration }))
 }
+// A matchup marks a draw. End chapters can skip numbers, so only the next
+// matchup (or the end of the recording) closes the current draw.
+export function gameRanges(markers, duration) {
+  const matchup = /\b(?:vs\.?|versus|v\.)\s+\S/i
+  const draw = /^(?:(?:early|late|first|second|third|fourth|\d+(?:st|nd|rd|th))\s+(?:draw|game)\b|(?:draw|game)(?:\s*#?\s*\d+\b|$))/i
+  const starts = markers.filter(({ name }) => {
+    if (/\bend\s*#?\s*(?:[2-9]|1[0-2])\b/i.test(name)) return false
+    return matchup.test(name) || draw.test(name)
+  })
+  return starts.map(({ start, name }, i) => ({
+    name,
+    start,
+    end: starts[i + 1]?.start ?? duration,
+  }))
+}
 export async function inspect(input) {
   const id = videoId(input)
   check(
@@ -53,13 +68,17 @@ export async function inspect(input) {
     item.contentDetails.duration.match(/^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/) || []
   const duration = (+days || 0) * 86400 + (+h || 0) * 3600 + (+m || 0) * 60 + (+s || 0)
   check(duration, 'Recording duration unavailable.')
+  const markers = chapters(item.snippet.description, duration)
+  const sheet = item.snippet.title.match(/\bsheet\s*#?\s*([1-9]\d?)\b/i)
   return {
     id,
     title: item.snippet.title,
+    sheet: sheet ? Number(sheet[1]) : null,
     channel: item.snippet.channelTitle,
     date: item.snippet.publishedAt,
     duration,
-    chapters: chapters(item.snippet.description, duration),
+    chapters: markers,
+    games: gameRanges(markers, duration),
   }
 }
 const input = ['-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0']

@@ -1850,3 +1850,35 @@ button.point:focus-visible {
 .strategy-cards .metric-note {
   line-height: 1.4;
 }
+
+.modal .scan-start > * {
+  margin: 0;
+}
+.video-input {
+  margin-top: 7px;
+}
+.video-ranges {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.video-ranges > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 19px;
+  justify-content: start;
+  gap: 10px;
+  text-align: left;
+  white-space: normal;
+}
+.video-ranges > button[aria-pressed='true'] {
+  background: white;
+  border-color: var(--blue);
+}
+.video-ranges > button small {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.video-ranges :is(label, select) {
+  min-width: 0;
+  max-width: 100%;
+}

@@ -3,6 +3,37 @@ import assert from 'node:assert/strict'
 assert.equal(process.env.NODE_ENV, 'test')
 globalThis.fetch = async (url, options) => {
   if (url.startsWith('https://www.googleapis.com/youtube/v3/videos?')) {
+    if (url.endsWith('kagGYGfaphk'))
+      return Response.json({
+        items: [
+          {
+            snippet: {
+              title: 'Graham League | Sheet 4 | Wed Dec 16',
+              channelTitle: 'Test club',
+              publishedAt: '2026-12-16',
+              description: [
+                'Early draw, 6:15 PM: Spengler vs. Rzonca',
+                'Late draw, 8:30 PM: Mackintosh vs. Dicke',
+                'Jump to a draw or an end:',
+                '0:00 - Spengler vs. Rzonca',
+                '25:46 - End 2',
+                '41:50 - End 3',
+                '1:01:05 - End 4',
+                '1:17:05 - End 5',
+                '1:34:25 - End 6',
+                '1:53:26 - End 7',
+                '2:24:24 - Mackintosh vs. Dicke',
+                '2:54:19 - End 3',
+                '3:10:32 - End 4',
+                '3:25:48 - End 5',
+                '3:57:32 - End 7',
+                '4:12:41 - End 8',
+              ].join('\n'),
+            },
+            contentDetails: { duration: 'PT4H59M24S' },
+          },
+        ],
+      })
     if (url.endsWith('abcdefghijk')) return Response.json({ items: [] })
     return Response.json({
       items: [

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'curling-test-'))
 const store = await import('../server/store.js')
 const { client } = await import('../server/openai.js')
-const { frames, probe, chapters } = await import('../server/media.js')
+const { frames, probe, chapters, gameRanges } = await import('../server/media.js')
 const { start, cancel, recover } = await import('../server/jobs.js')
 const { median } = await import('../server/pipeline.js')
 after(() => {
@@ -39,6 +39,33 @@ test('league wall-clock times do not mask the second draw chapter', () => {
   assert.deepEqual(chapters(description, 17989), [
     { start: 0, name: 'Gandhi vs. Perrotto', end: 8674 },
     { start: 8674, name: 'Aragosa vs. Riedell', end: 17989 },
+  ])
+})
+test('draw boundaries ignore missing end markers and keep original chapter ranges', () => {
+  const description = [
+    '0:00 - Team One vs. Team Two',
+    '25:46 - End 2',
+    '41:50 - Team One vs. Team Two · End 3',
+    '1:53:26 - End 7',
+    '2:24:24 - Team Three vs Team Four',
+    '2:54:19 - End 3',
+    '3:25:48 - End 5',
+    '3:57:32 - End 7',
+  ].join('\n')
+  const markers = chapters(description, 17964)
+  assert.deepEqual(gameRanges(markers, 17964), [
+    { start: 0, name: 'Team One vs. Team Two', end: 8664 },
+    { start: 8664, name: 'Team Three vs Team Four', end: 17964 },
+  ])
+  assert.equal(markers[0].end, 1546)
+  assert.equal(markers[4].end, 10459)
+  assert.deepEqual(gameRanges(chapters('0:00 Intro\n1:00 End 1\n15:00 End 2', 1800), 1800), [])
+})
+test('old draw-only chapters and single-match streams remain selectable', () => {
+  const markers = chapters('0:00 First draw\n2:05:03 Second draw', 16350)
+  assert.deepEqual(gameRanges(markers, 16350), markers)
+  assert.deepEqual(gameRanges(chapters('00:15 A versus B\n22:00 End 2', 1800), 1800), [
+    { start: 15, name: 'A versus B', end: 1800 },
   ])
 })
 test('chapters and split estimates', () => {

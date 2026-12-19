@@ -678,7 +678,13 @@ function Workspace({ auth, reload }) {
       )}
       {modal === 'overhead' && (
         <React.Suspense fallback={<p>Loading scanner…</p>}>
-          <Overhead game={game} close={() => setModal('')} created={open} download={download} />
+          <Overhead
+            game={game}
+            canInspect={auth.inspect}
+            close={() => setModal('')}
+            created={open}
+            download={download}
+          />
         </React.Suspense>
       )}
       {modal === 'members' && <Members user={user} close={() => setModal('')} />}

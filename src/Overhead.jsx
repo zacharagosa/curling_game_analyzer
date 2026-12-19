@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ScanLine, Play, Square, Trash2, Check, Crosshair } from 'lucide-react'
 import { api, Modal, Dot, pct } from './common'
 import { yt } from './Player'
+import { YouTubePicker } from './YouTubePicker'
 import { videoId, time, seconds, teams, mean } from '../shared/curling'
 import {
   boardProblem,
@@ -237,13 +238,15 @@ function ShotEditor({ shot, change, remove, replay, hint, number }) {
   )
 }
 
-export default function Overhead({ game, close, created, download }) {
+export default function Overhead({ game, canInspect, close, created, download }) {
   const config = game?.config
   const [link, setLink] = useState(urlFor(config?.video)),
     [start, setStart] = useState(time(config?.start || 0)),
     [end, setEnd] = useState(config?.end ? time(config.end) : '')
   const [title, setTitle] = useState(game?.title ? game.title + ' · Overhead' : ''),
     [ends, setEnds] = useState(config?.ends || 8)
+  const [info, setInfo] = useState(null)
+  const [inspecting, setInspecting] = useState('')
   const [sample, setSample] = useState('')
   const [firstEnd, setFirstEnd] = useState(1)
   const [draftVideo, bindVideo] = useState(null)
@@ -368,6 +371,7 @@ export default function Overhead({ game, close, created, download }) {
     setTitle(game.title + (s ? ' · E' + s.end + ' R' + s.rock : ' · Overhead'))
   }
   function restoreDraft(d) {
+    setInfo(null)
     setTitle(d.title.slice(0, 150))
     setLink(urlFor(d.video))
     bindVideo(d.video)
@@ -493,12 +497,16 @@ export default function Overhead({ game, close, created, download }) {
     cameras.current = cameras.current.map((c, j) => (i === j ? { ...cal.center, r: radius } : c))
     setCal(null)
   }
-  const sameGame = source?.video && source.video === config?.video
+  const sameGame =
+    source?.video &&
+    source.video === config?.video &&
+    source.from < config.end &&
+    (source.to ?? Infinity) > config.start
   const draft = source && {
     title: title.trim().slice(0, 150) || 'Overhead scan',
     video: source.video,
     ends,
-    sheet: sameGame ? config.sheet || 1 : 1,
+    sheet: info?.sheet ?? (sameGame ? config.sheet || 1 : 1),
     red: sameGame ? config.red || 'Red' : 'Red',
     yellow: sameGame ? config.yellow || 'Yellow' : 'Yellow',
     start: source.from,
@@ -546,7 +554,7 @@ export default function Overhead({ game, close, created, download }) {
           )}
         </div>
         {!source ? (
-          <div className="scan-start">
+          <fieldset className="scan-start" disabled={!!inspecting}>
             <p>
               Track red and yellow handles in the two lower cameras of a four-view club stream.
               Review each board before counting points or grading a call.
@@ -560,28 +568,41 @@ export default function Overhead({ game, close, created, download }) {
                 Continue from saved boards in a new copy
               </button>
             )}
-            <label>
-              YouTube link
-              <input
-                value={link}
-                placeholder="https://www.youtube.com/watch?v=…"
-                onChange={(e) => {
-                  setLink(e.target.value)
-                  if (!rows.length) {
-                    setSample('')
-                    setFirstEnd(1)
-                    setStart('0:00:00')
-                    setEnd('')
-                    setTitle('')
-                  }
-                }}
-              />
-            </label>
+            <YouTubePicker
+              optional
+              value={link}
+              onChange={(value) => {
+                setLink(value)
+                setInfo(null)
+                if (!rows.length) {
+                  setSample('')
+                  setFirstEnd(1)
+                  setStart('0:00:00')
+                  setEnd('')
+                  setTitle('')
+                }
+              }}
+              canInspect={canInspect && !rows.length}
+              info={info}
+              start={start}
+              end={end}
+              busy={setInspecting}
+              fail={fail}
+              onPick={(data, range) => {
+                setInfo(data)
+                setSample('')
+                setStart(time(range.start))
+                setEnd(time(range.end))
+                setFirstEnd(range.firstEnd ?? 1)
+                setTitle((range.name || data.title) + ' · Overhead')
+              }}
+            />
+            {inspecting && <small>{inspecting}</small>}
             {!!samples.length && (
               <label>
                 Try a saved shot
                 <select value={sample} onChange={(e) => setRange(e.target.value)}>
-                  <option value="">Full selected game</option>
+                  <option value="">Full saved game</option>
                   {samples.map((s) => (
                     <option value={s.seq} key={s.seq}>
                       E{s.end} · R{s.rock} · {s.team} · {s.called || 'Unknown call'}
@@ -653,7 +674,7 @@ export default function Overhead({ game, close, created, download }) {
               Local files stay on this computer. Clear the link for a standalone draft or supply a
               matching YouTube link with the same clock for club playback.
             </small>
-          </div>
+          </fieldset>
         ) : (
           <>
             <div className="scan-workspace">

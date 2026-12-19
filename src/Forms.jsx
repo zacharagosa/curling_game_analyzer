@@ -1,6 +1,7 @@
 import { defaultProfile, profileLabel } from '../shared/models'
 import React, { useState, useEffect, useRef } from 'react'
-import { Video, ArrowRight, Search, ChevronDown, RefreshCw, Info } from 'lucide-react'
+import { YouTubePicker } from './YouTubePicker'
+import { ArrowRight, ChevronDown, RefreshCw, Info } from 'lucide-react'
 import { Modal, api, Choose, Dot, ErrorLine, result } from './common'
 import { videoId, time, seconds, teams, quickLimit } from '../shared/curling'
 async function uploadRecording(file, auth, upload, set) {
@@ -30,6 +31,9 @@ export function Analyze({ close, auth, created }) {
     [quality, qualitySet] = useState(direct ? 'Quick' : 'Fast'),
     [selection, setSelection] = useState(null),
     [info, inspectSet] = useState(null),
+    [suggestedTitle, suggestTitle] = useState(''),
+    [customTitle, changeTitle] = useState(null),
+    [sheet, changeSheet] = useState(null),
     [linked, setLinked] = useState(false),
     [start, startSet] = useState('0:00:00'),
     [end, endSet] = useState(''),
@@ -51,18 +55,12 @@ export function Analyze({ close, auth, created }) {
         : !youtube && !file
           ? 'Choose an MP4 to enable Start analysis.'
           : ''
-  async function inspect() {
-    try {
-      fail('')
-      set('Inspecting…')
-      const data = await api('inspect', 'POST', { video: videoId(video) })
-      inspectSet(data)
-      endSet(time(data.duration))
-    } catch (e) {
-      fail(e.message)
-    } finally {
-      set('')
-    }
+  function changeVideo(value) {
+    videoSet(value)
+    inspectSet(null)
+    suggestTitle('')
+    startSet('0:00:00')
+    endSet('')
   }
   async function submit(e) {
     e.preventDefault()
@@ -138,12 +136,7 @@ export function Analyze({ close, auth, created }) {
                   checked={linked}
                   onChange={(ev) => {
                     setLinked(ev.target.checked)
-                    if (!ev.target.checked) {
-                      inspectSet(null)
-                      videoSet('')
-                      startSet('0:00:00')
-                      endSet('')
-                    }
+                    if (!ev.target.checked) changeVideo('')
                   }}
                 />
                 Use a matching YouTube link for playback
@@ -151,59 +144,22 @@ export function Analyze({ close, auth, created }) {
             </>
           )}
           {(youtube || linked) && (
-            <label>
-              YouTube URL or video ID
-              <div className="row">
-                <div className="inputIcon">
-                  <Video />
-                  <input
-                    value={video}
-                    placeholder="Paste a YouTube link"
-                    onChange={(e) => {
-                      videoSet(e.target.value)
-                      inspectSet(null)
-                      startSet('0:00:00')
-                      endSet('')
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && auth.inspect && video) {
-                        e.preventDefault()
-                        inspect()
-                      }
-                    }}
-                    required
-                  />
-                </div>
-                <button type="button" disabled={!auth.inspect || !video.trim()} onClick={inspect}>
-                  <Search />
-                  Inspect
-                </button>
-              </div>
-            </label>
-          )}
-          {info && (
-            <div className="notice">
-              <strong>{info.title}</strong>
-              <p>
-                {info.channel} · {time(info.duration)}
-              </p>
-              <div className="row wrap">
-                {info.chapters.map((c) => (
-                  <button
-                    type="button"
-                    key={c.start}
-                    aria-pressed={start === time(c.start) && end === time(c.end)}
-                    onClick={() => {
-                      startSet(time(c.start))
-                      endSet(time(c.end))
-                    }}
-                  >
-                    {time(c.start)} {c.name}
-                  </button>
-                ))}
-                {!info.chapters.length && 'No chapter timestamps in description.'}
-              </div>
-            </div>
+            <YouTubePicker
+              value={video}
+              onChange={changeVideo}
+              canInspect={auth.inspect}
+              info={info}
+              start={start}
+              end={end}
+              busy={set}
+              fail={fail}
+              onPick={(data, range) => {
+                inspectSet(data)
+                suggestTitle(range.name.slice(0, 150))
+                startSet(time(range.start))
+                endSet(time(range.end))
+              }}
+            />
           )}
           <div className="grid2">
             <label>
@@ -224,11 +180,25 @@ export function Analyze({ close, auth, created }) {
             </label>
             <label>
               Sheet
-              <input type="number" name="sheet" defaultValue="2" min="1" max="99" required />
+              <input
+                type="number"
+                name="sheet"
+                value={sheet ?? info?.sheet ?? 2}
+                onChange={(e) => changeSheet(e.target.value)}
+                min="1"
+                max="99"
+                required
+              />
             </label>
             <label>
               Game title
-              <input name="title" placeholder="League game" maxLength="150" />
+              <input
+                name="title"
+                value={customTitle ?? suggestedTitle}
+                onChange={(e) => changeTitle(e.target.value)}
+                placeholder="League game"
+                maxLength="150"
+              />
             </label>
             <label>
               First hammer
@@ -283,7 +253,7 @@ export function Analyze({ close, auth, created }) {
               : quality === 'Fast'
                 ? 'Separate broom and execution checks. A full game can require hundreds of requests.'
                 : 'More frames per delivery and an independent audit of uncertain grades. A full game can require hundreds of requests.'}{' '}
-            API charges apply. Select a chapter to limit the range.
+            API charges apply. Check the selected time range before starting.
           </div>
           {missing && (
             <p role="status" className="error">
